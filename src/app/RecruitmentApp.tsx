@@ -1,4 +1,6 @@
 "use client";
+import MultiFilter from "./MultiFilter";
+import CallingPerformance from "./CallingPerformance";
 import { facetRows } from "@/lib/dependent-filters";
 
 import { useLeadFacets } from "./useLeadFacets";
@@ -586,7 +588,7 @@ export default function RecruitmentApp() {
     ["Onboarding",user.recruitmentFunction==="influencer"?"Refer an Associate":"Workforce Register","Field Executive Onboarding"],
     ["Onboarding","DA In-app Onboarding","DA In-app Onboarding"],
     ["Performance","Performance Center","Performance Center"],
-    ["Performance","Telecaller Performance","Recruiter Performance"],
+    ["Performance","Calling Performance","Recruiter Performance"],
     ["Performance","Field Recruiter Performance","Field Recruitment"],
     ["Performance","Influencer Performance","Influencer Performance"],
     ["Advertising","Active Ads","Active Ads"],["Advertising","Ad Requests","Ad Requests"],["Master","Station Directory","Station Directory"],
@@ -659,7 +661,7 @@ export default function RecruitmentApp() {
   const pageTitle = active === "Dashboard"
     ? (stream === "workforce" ? "Recruitment Command Center" : "Talent Command Center")
     : active === "All Leads" ? (stream === "workforce" ? "Workforce Queue" : "HR Candidates")
-    : active === "Audit" ? "System Logs" : active === "Access Control" ? "Users & Access" : active;
+    : active === "Recruiter Performance" ? "Calling Performance" : active === "Audit" ? "System Logs" : active === "Access Control" ? "Users & Access" : active;
   const pageSubtitle = active === "Dashboard"
     ? (stream === "workforce" ? "Source. Connect. Hire. Scale." : "Find the right people. Move them forward.")
     : active === "Audit" ? "Meaningful additions, updates, approvals, access changes and deletions — ordinary clicks are excluded"
@@ -753,7 +755,7 @@ export default function RecruitmentApp() {
       {active === "System Health" ? <SystemHealth data={moduleData} token={token} canRepair={menuLevel(stream,"System Health")==="all"} reload={load} /> : null}
       {active === "Audit" ? <SystemLogs data={moduleData} /> : null}
       {active === "Reports" ? <Reports data={moduleData} busy={busy} token={token} options={options} stream={stream} /> : null}
-      {active === "Recruiter Performance" && stream === "workforce" ? user.recruitmentFunction==="telecaller"?<PersonalPerformance token={token} user={user}/>:<RecruiterPerformance data={moduleData} token={token} /> : null}
+      {active === "Recruiter Performance" && stream === "workforce" ? <CallingPerformance data={moduleData} requestHeaders={() => headers(token)} /> : null}
       {active === "Performance Center" && stream === "workforce" ? <PerformanceCenter token={token} /> : null}
       {active === "Field Recruitment" && stream === "workforce" ? user.recruitmentFunction==="field_recruiter"?<><PersonalPerformance token={token} user={user}/><FieldRecruitment data={moduleData} token={token}/></>:<FieldRecruitment data={moduleData} token={token} showManualPunchApprovals /> : null}
       {active === "Influencer Performance" && stream === "workforce" ? <InfluencerPerformance token={token} user={user}/> : null}
@@ -1904,7 +1906,7 @@ function PerformanceCenter({ token }: { token: string }) {
   }
 
   return <section className="performance-center">
-    <header className="performance-center-hero"><div><span>EXECUTIVE OVERVIEW</span><h2>Recruitment Performance Center</h2><p>One management summary of initiation, joining, MTD retention, field output and source economics. Use the dedicated Telecaller and Field Recruiter menus for individual detail.</p></div><div className="performance-center-actions"><button disabled={!payload||busy} onClick={()=>void exportExcel()}>Export Excel</button><button className="primary-action" disabled={busy} onClick={()=>void load()}>{busy?"Refreshing…":"Refresh"}</button></div></header>
+    <header className="performance-center-hero"><div><span>EXECUTIVE OVERVIEW</span><h2>Recruitment Performance Center</h2><p>One management summary of initiation, joining, MTD retention, field output and source economics. Use Calling Performance and Field Recruiter Performance for individual detail.</p></div><div className="performance-center-actions"><button disabled={!payload||busy} onClick={()=>void exportExcel()}>Export Excel</button><button className="primary-action" disabled={busy} onClick={()=>void load()}>{busy?"Refreshing…":"Refresh"}</button></div></header>
     <section className="performance-center-filter"><label>From<input type="date" value={from} onChange={(event)=>setFrom(event.target.value)}/></label><label>To<input type="date" value={to} onChange={(event)=>setTo(event.target.value)}/></label><span>{insightFrom&&insightTo?`Meta spend source: ${insightFrom}–${insightTo}`:"Meta spend is shown when the live source is available."}</span></section>
     {error?<div className="error-banner">{error}</div>:null}
     <>
@@ -1920,166 +1922,6 @@ function PerformanceCenter({ token }: { token: string }) {
       <section className="performance-center-grid"><article className="content-card"><div className="performance-panel-head"><div><h2>Recruitment funnel</h2><p>Action-based counts for the selected period.</p></div></div><div className="manager-funnel">{[["Handled",totals.handled],["Interviews",totals.interviews],["Selected",totals.selected],["Joined",totals.joined],["30-day",totals.retained30]].map(([label,value],index)=><div key={String(label)}><span>{label}</span><b>{Number(value||0).toLocaleString("en-IN")}</b><i style={{width:`${Math.max(4,index?Number(value||0)/Math.max(1,Number(totals.handled||0))*100:100)}%`}}/></div>)}</div></article><article className="content-card"><div className="performance-panel-head"><div><h2>Field execution</h2><p>Every kilometre comes from accepted GPS breadcrumbs.</p></div></div><dl className="field-execution-summary"><div><dt>Contact → interview</dt><dd>{contactToInterview.toFixed(1)}%</dd></div><div><dt>GPS points</dt><dd>{duties.reduce((sum:number,item:any)=>sum+Number(item.gps_point_count||0),0).toLocaleString("en-IN")}</dd></div><div><dt>Live recruiters</dt><dd>{active}</dd></div><div><dt>Qualified contacts</dt><dd>{qualifiedContacts}</dd></div></dl></article></section>
       <section className="content-card manager-scorecard"><div className="performance-panel-head"><div><h2>People requiring attention</h2><p>Telecaller funnels and field output use the same scoped source as each individual dashboard.</p></div><b>{users.length} tracked</b></div><div className="table-scroll"><table><thead><tr><th>User</th><th>Function</th><th>Handled / contacts</th><th>Interviews</th><th>Joined</th><th>Field distance</th><th>Manual punch</th><th>30-day</th></tr></thead><tbody>{users.map((item:any)=>{const field=fieldByProfile.get(item.profileId);return <tr key={item.profileId}><td><b>{item.name}</b><small>{item.email||"Registered user"}</small></td><td>{item.function==="field_recruiter"?"Field recruiter":"Telecaller"}</td><td>{item.function==="field_recruiter"?`${field?.contacts??0} contacts`:item.handled}</td><td>{item.interviews}</td><td>{item.joined}</td><td>{item.function==="field_recruiter"?`${(Number(field?.distance||0)/1000).toFixed(1)} km • ${field?.days??0} days`:"—"}</td><td>{item.function==="field_recruiter"?`${field?.pendingPunches??0} pending`:"—"}</td><td>{item.retained30}</td></tr>;})}</tbody></table></div></section>
     </>
-  </section>;
-}
-
-function RecruiterPerformance({ data, token }: { data: any; token: string }) {
-  const [payload, setPayload] = useState<any>(data);
-  const [from, setFrom] = useState(data?.from ?? "");
-  const [to, setTo] = useState(data?.to ?? "");
-  const datesInitialized = useRef(Boolean(data?.from || data?.to));
-  const [tab, setTab] = useState<"scorecard" | "lifecycle">("scorecard");
-  const [search, setSearch] = useState("");
-  const [recruiter, setRecruiter] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [loadError, setLoadError] = useState("");
-
-  useEffect(() => {
-    setPayload(data);
-    if (!datesInitialized.current && (data?.from || data?.to)) {
-      if (data?.from) setFrom(data.from);
-      if (data?.to) setTo(data.to);
-      datesInitialized.current = true;
-    }
-  }, [data]);
-
-  async function applyPeriod() {
-    setLoading(true);
-    setLoadError("");
-    try {
-      const params = new URLSearchParams();
-      if (from) params.set("from", from);
-      if (to) params.set("to", to);
-      if (payload?.view === "combined") params.set("view", "combined");
-      const response = await fetch(`/api/recruitment/recruiter-performance?${params}`, {
-        headers: headers(token),
-        cache: "no-store"
-      });
-      const next = await response.json();
-      if (!response.ok) throw new Error(next.error || "Unable to load performance.");
-      setPayload(next);
-      if (next?.from) setFrom(next.from);
-      if (next?.to) setTo(next.to);
-    } catch (error) {
-      setLoadError(error instanceof Error ? error.message : "Unable to load performance.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  const users = payload?.users ?? [];
-  const combinedView = payload?.view === "combined";
-  const lifecycle = payload?.lifecycle ?? [];
-  const breakdown = payload?.breakdown ?? [];
-  const statusColumns = performanceStatusColumns(breakdown);
-  const totals = payload?.totals ?? {};
-  const recruiterSelection = new Set(recruiter.split(",").filter(Boolean));
-  const focusedUserId = recruiterSelection.size===1 ? [...recruiterSelection][0] : "";
-  const focusedUser = users.find((item:any)=>item.profileId===focusedUserId)??null;
-  const visibleBreakdown = breakdown.filter((item:any)=>!recruiterSelection.size||recruiterSelection.has(item.recruiterProfileId));
-  const focusedStatusTotals = visibleBreakdown.reduce((result:Record<string,number>,item:any)=>{for(const [key,value] of Object.entries(item.statusCounts??{}))result[key]=(result[key]||0)+Number(value||0);return result;},{});
-  const focusedStatusBreakdown = Object.entries(focusedStatusTotals).map(([status,count])=>({status,count})).sort((left:any,right:any)=>right.count-left.count);
-  const visibleLifecycle = lifecycle.filter((item:any) => {
-    const text = [
-      item.candidate, item.phone, item.recruiter, item.station, item.role,
-      item.employeeId, item.providerEmployeeId, item.companyId,
-      item.interviewOutcome, item.latestOutcome, item.lifecycleStage
-    ].join(" ").toLowerCase();
-    return (!recruiterSelection.size || recruiterSelection.has(item.recruiterProfileId))
-      && (!search.trim() || text.includes(search.trim().toLowerCase()));
-  });
-  const scheduledPending = lifecycle.filter((item:any) =>
-    ["interview_scheduled","interview_rescheduled"].includes(String(item.interviewOutcome ?? "").toLowerCase())
-  ).length;
-  const missingOpsId = lifecycle.filter((item:any) => item.joiningDate && !item.providerEmployeeId).length;
-  const awaitingRetention = lifecycle.filter((item:any) => item.joiningDate && item.providerEmployeeId && !item.retained30).length;
-  const zeroJoinRecruiters = users.filter((item:any) => item.interviews > 0 && item.joined === 0).length;
-  const dateText = (value:string|null|undefined, withTime = false) => value
-    ? new Date(value).toLocaleString("en-IN", withTime
-      ? { dateStyle:"medium", timeStyle:"short" }
-      : { dateStyle:"medium" })
-    : "—";
-  const displayed = focusedUser??totals;
-  const kpis: Array<[string,number,string]> = [
-    ["Leads handled", Number(displayed.handled || 0), "kpi-blue"],
-    ["Profiles initiated", Number(displayed.onboarded || 0), "kpi-orange"],
-    ["Contact attempts", Number(displayed.attempts || 0), "kpi-orange"],
-    ["Interviews", Number(displayed.interviews || 0), "kpi-purple"],
-    ["Selected", Number(displayed.selected || 0), "kpi-pink"],
-    ["Joined", Number(displayed.joined || 0), "kpi-green"],
-    ["MTD joined", Number(displayed.mtdJoined || 0), "kpi-teal"]
-  ];
-
-  return <section className="recruiter-performance">
-    <header className="performance-hero">
-      <div><span>TELECALLER FUNNEL</span><h2>{combinedView ? "Recruitment performance" : "Telecaller performance"}</h2><p>{combinedView ? "Recruitment outcomes across permitted users." : "Handled leads, calling outcomes, interviews, joins, locations and retention for each telecaller."}</p></div>
-      <div className={`performance-sync ${payload?.opsSync?.available === false ? "sync-warning" : "sync-live"}`}>
-        <b>{payload?.opsSync?.available === false ? "Ops link unavailable" : "Live operations linked"}</b>
-        <small>{payload?.opsSync?.available === false
-          ? payload?.opsSync?.message
-          : `${Number(payload?.opsSync?.matchedAssociates || 0).toLocaleString("en-IN")} associates matched${payload?.opsSync?.latestActivityDate ? ` • through ${dateText(payload.opsSync.latestActivityDate)}` : ""}`}</small>
-      </div>
-    </header>
-
-    <div className="performance-filter">
-      <label>From<input type="date" value={from} onChange={(event)=>setFrom(event.target.value)}/></label>
-      <label>To<input type="date" value={to} onChange={(event)=>setTo(event.target.value)}/></label>
-      <button className="primary-action" disabled={loading} onClick={()=>void applyPeriod()}>{loading ? "Refreshing…" : "Apply period"}</button>
-      <label>Telecaller<select value={focusedUserId} onChange={(event)=>setRecruiter(event.target.value)}><option value="">All permitted telecallers</option>{users.map((item:any)=><option key={item.profileId} value={item.profileId}>{item.name}</option>)}</select></label>
-    </div>
-    {loadError ? <div className="error-banner">{loadError}</div> : null}
-
-    <div className="performance-kpis">{kpis.map(([label,value,className])=><article className={className} key={label}><span>{label}</span><strong>{value.toLocaleString("en-IN")}</strong></article>)}</div>
-
-    {focusedUser?<section className="content-card manager-scorecard"><div className="performance-panel-head"><div><h2>{focusedUser.name}</h2><p>{focusedUser.email||"Registered telecaller"} · {visibleBreakdown.length} station/designation groups</p></div><button onClick={()=>setRecruiter("")}>Clear focus</button></div><div className="field-detail-strip"><span><b>{focusedUser.noResponse}</b>No response</span><span><b>{focusedUser.callBack}</b>Callbacks</span><span><b>{focusedUser.completed}</b>Outcomes recorded</span><span><b>{focusedUser.leadToJoinRate}%</b>Lead → join</span><span><b>{focusedUser.retained30}</b>30-day qualified</span></div></section>:null}
-
-    <OutcomeStrip rows={focusedUser?focusedStatusBreakdown:(payload?.statusBreakdown??[])} total={Number(displayed.handled||0)}/>
-
-    <section className="content-card performance-breakdown"><div className="performance-panel-head"><div><h2>Station × designation</h2><p>Latest outcome for every attended lead{focusedUser?` handled by ${focusedUser.name}`:""}.</p></div><b>{visibleBreakdown.length} groups</b></div><div className="table-scroll performance-breakdown-desktop"><table><thead><tr><th>Recruiter</th><th>Station</th><th>Designation</th><th>Attended</th>{statusColumns.visible.map(([status])=><th key={status}>{statusLabel(status)}</th>)}{statusColumns.hidden.size?<th>Others</th>:null}</tr></thead><tbody>{visibleBreakdown.slice(0,30).map((item:any)=><tr key={`${item.recruiterProfileId}-${item.station}-${item.designation}`}><td><button className="performance-user-link" onClick={()=>setRecruiter(item.recruiterProfileId)}>{item.recruiter}</button></td><td>{item.station}</td><td>{item.designation}</td><td><b>{item.attended}</b></td>{statusColumns.visible.map(([status])=>{const count=Number(item.statusCounts?.[status]??0);return <td className="performance-status-cell" key={status}><b>{count}</b><small>{statusShare(count,Number(item.attended||0))}</small></td>;})}{statusColumns.hidden.size?<td className="performance-status-cell"><b>{hiddenStatusCount(item,statusColumns.hidden)}</b><small>{statusShare(hiddenStatusCount(item,statusColumns.hidden),Number(item.attended||0))}</small></td>:null}</tr>)}</tbody></table>{!visibleBreakdown.length?<div className="empty">No recorded telecaller actions for the selected period.</div>:null}</div><PerformanceBreakdownCards rows={visibleBreakdown.slice(0,30)} includeRecruiter/></section>
-
-    <section className="performance-insights">
-      <button type="button" onClick={()=>setTab("lifecycle")}><strong>{scheduledPending.toLocaleString("en-IN")}</strong><span>Interview outcomes pending</span></button>
-      <button type="button" onClick={()=>setTab("lifecycle")}><strong>{missingOpsId.toLocaleString("en-IN")}</strong><span>Joined without Rabbit / provider ID</span></button>
-      <button type="button" onClick={()=>setTab("lifecycle")}><strong>{awaitingRetention.toLocaleString("en-IN")}</strong><span>30-day qualification in progress</span></button>
-      <button type="button" onClick={()=>setTab("scorecard")}><strong>{zeroJoinRecruiters.toLocaleString("en-IN")}</strong><span>Recruiters with interviews but no joins</span></button>
-    </section>
-
-    <div className="performance-tabs">
-      <button className={tab==="scorecard"?"selected":""} onClick={()=>setTab("scorecard")}>Recruiter Scorecard</button>
-      <button className={tab==="lifecycle"?"selected":""} onClick={()=>setTab("lifecycle")}>Associate Lifecycle</button>
-    </div>
-
-    {tab === "scorecard" ? <section className="content-card performance-panel">
-      <div className="performance-panel-head"><div><h2>{combinedView ? "Telecaller and field recruiter scorecard" : "Telecaller scorecard"}</h2><p>Interview and joining outcomes are attributed to the user who performed the action.</p></div><b>{users.length} users</b></div>
-      <div className="table-scroll"><table className="performance-table"><thead><tr><th>Recruiter</th><th>Handled</th><th>Profiles initiated</th><th>Calling effort</th><th>Interviews</th><th>Interview outcomes</th><th>Selected</th><th>Joined</th><th>MTD</th><th>30-day</th><th>Conversion</th><th>Operations performance</th></tr></thead><tbody>
-        {users.map((item:any)=><tr className={focusedUserId===item.profileId?"selected-performance-row":""} key={item.profileId}>
-          <td><button className="performance-user-link" onClick={()=>setRecruiter(item.profileId)}>{item.name}</button><small>{item.email || "Registered recruitment user"}{combinedView ? ` • ${item.function === "field_recruiter" ? "Field recruiter" : "Telecaller"}` : ""}</small></td>
-          <td><b>{Number(item.handled).toLocaleString("en-IN")}</b></td>
-          <td><b>{Number(item.onboarded||0).toLocaleString("en-IN")}</b></td>
-          <td><b>{Number(item.attempts).toLocaleString("en-IN")} attempts</b><small>{item.noResponse} no response • {item.callBack} callbacks</small></td>
-          <td><b>{Number(item.interviews).toLocaleString("en-IN")}</b></td>
-          <td><b>{item.completed} outcomes recorded</b><small>{item.noShow} no-show • {item.rejected} rejected / not fit</small></td>
-          <td><b>{Number(item.selected).toLocaleString("en-IN")}</b></td>
-          <td><b>{Number(item.joined).toLocaleString("en-IN")}</b></td>
-          <td><b>{Number(item.mtdJoined).toLocaleString("en-IN")}</b></td>
-          <td><span className="retention-badge">{Number(item.retained30).toLocaleString("en-IN")} qualified</span></td>
-          <td><b>{item.leadToJoinRate}% lead → join</b><small>{item.interviewToJoinRate}% interview → join</small></td>
-          <td><b>{Number(item.deliveries).toLocaleString("en-IN")} deliveries</b><small>{item.activeAssociates} active associates • {item.activeDays} total active days</small></td>
-        </tr>)}
-      </tbody></table>{!users.length?<div className="empty">No recruiter activity was recorded in this period and access scope.</div>:null}</div>
-    </section> : <section className="content-card performance-panel">
-      <div className="performance-panel-head lifecycle-head"><div><h2>Associate lifecycle and interview outcomes</h2><p>Complete audit view from interview scheduling through joining and operational retention.</p></div><div className="lifecycle-filters"><input placeholder="Search candidate, mobile, ID, station or outcome…" value={search} onChange={(event)=>setSearch(event.target.value)}/><MultiFilter label="Recruiters" value={recruiter} options={users.map((item:any)=>[item.profileId,item.name])} onChange={setRecruiter}/></div></div>
-      <div className="table-scroll"><table className="performance-table lifecycle-table"><thead><tr><th>Associate</th><th>Recruiter</th><th>Station / role</th><th>Interview and outcome</th><th>Joining details</th><th>Operations and retention</th></tr></thead><tbody>
-        {visibleLifecycle.map((item:any)=><tr key={item.leadId}>
-          <td><b>{item.candidate}</b><small>{displayPhone(item.phone)}</small></td>
-          <td><b>{item.recruiter}</b></td>
-          <td><b>{item.station}</b><small>{item.role}</small></td>
-          <td><span className={`lifecycle-stage stage-${String(item.latestOutcome||"new").toLowerCase()}`}>{statusLabel(item.latestOutcome)}</span><small>Interview: {item.interviewOutcome ? statusLabel(item.interviewOutcome) : "Not recorded"}{item.interviewAt ? ` • ${dateText(item.interviewAt,true)}` : ""}</small><small>Current stage: {statusLabel(item.lifecycleStage)} • Updated {dateText(item.outcomeAt,true)}</small></td>
-          <td>{item.joiningDate ? <><b>Joined {dateText(item.joiningDate)}</b><small>Employee ID: {item.employeeId || "Not entered"}</small><small>Rabbit / provider ID: {item.providerEmployeeId || "Not entered"}</small><small>Company ID: {item.companyId || "Not entered"}</small></> : <span className="muted-stage">Not joined yet</span>}</td>
-          <td>{item.opsLinked ? <><b>{Number(item.deliveries).toLocaleString("en-IN")} deliveries</b><small>{item.activeDays} active days • Last active {dateText(item.lastActiveDate)}</small><span className={item.retained30?"retention-badge":"retention-pending"}>{item.retained30?"30-day qualified":"Qualification in progress"}</span></> : <><b>No operations match</b><small>{item.providerEmployeeId ? "Provider ID has no activity in this period." : "Add Rabbit / provider ID in joining details."}</small></>}</td>
-        </tr>)}
-      </tbody></table>{!visibleLifecycle.length?<div className="empty">No associate lifecycle records match this period and filter.</div>:null}</div>
-    </section>}
   </section>;
 }
 
@@ -2198,39 +2040,6 @@ function FilterSelect({ label, value, options, onChange }: { label: string; valu
   return <select value={value} onChange={(event)=>onChange(event.target.value)}><option value="">{label}</option>{options.map(([option,labelText])=><option value={option} key={option}>{labelText}</option>)}</select>;
 }
 
-function MultiFilter({ label, value, options, onChange, onApply, busy = false, loading = false }: { label: string; value: string; options: Array<[string,string]>; onChange: (value:string)=>void; onApply?:()=>void; busy?:boolean; loading?:boolean }) {
-  const detailsRef = useRef<HTMLDetailsElement>(null);
-  const [query,setQuery]=useState("");
-  const selected = value.split(",").map((item)=>item.trim()).filter(Boolean);
-  const selectedSet = new Set(selected);
-  const visibleOptions = options.filter(([,labelText])=>labelText.toLowerCase().includes(query.trim().toLowerCase()));
-  const allVisibleSelected = visibleOptions.length > 0 && visibleOptions.every(([option])=>selectedSet.has(option));
-  function toggle(option: string) {
-    const next = new Set(selectedSet);
-    if (next.has(option)) next.delete(option);
-    else next.add(option);
-    onChange([...next].join(","));
-  }
-  function toggleAllVisible() {
-    const next = new Set(selectedSet);
-    visibleOptions.forEach(([option])=>allVisibleSelected ? next.delete(option) : next.add(option));
-    onChange([...next].join(","));
-  }
-  return <details className="multi-filter" ref={detailsRef} onToggle={(event)=>{
-    if (!event.currentTarget.open) return;
-    document.querySelectorAll<HTMLDetailsElement>("details.multi-filter[open]").forEach((item)=>{
-      if (item!==event.currentTarget)item.removeAttribute("open");
-    });
-  }}>
-    <summary>{selected.length ? `${label} (${selected.length} selected)` : `All ${label}`}</summary>
-    <div className="multi-filter-menu">
-      <header><b>{label}</b><span><button type="button" onClick={(event)=>{event.preventDefault();toggleAllVisible();}}>{allVisibleSelected?"Clear all":query?"Select shown":"Select all"}</button>{selected.length&&!allVisibleSelected?<button type="button" onClick={(event)=>{event.preventDefault();onChange("");}}>Clear</button>:null}</span></header>
-      <input className="dropdown-search" placeholder={`Search ${label.toLowerCase()}…`} value={query} onChange={(event)=>setQuery(event.target.value)}/>
-      <div>{visibleOptions.map(([option,labelText])=><label key={option}><input type="checkbox" checked={selectedSet.has(option)} onChange={()=>toggle(option)}/><span>{labelText}</span></label>)}{!visibleOptions.length?<p className="dropdown-empty">{loading ? "Updating choices…" : "No matching options"}</p>:null}</div>
-      {onApply?<footer><button type="button" disabled={busy} onClick={(event)=>{event.preventDefault();event.stopPropagation();detailsRef.current?.removeAttribute("open");setQuery("");onApply();}}>{busy?"Applying…":"Apply filters"}</button></footer>:null}
-    </div>
-  </details>;
-}
 
 type CommandQueueTarget = {
   station: string;

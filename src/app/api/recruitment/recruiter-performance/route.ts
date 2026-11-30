@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { buildCallingActivity } from "@/lib/calling-performance";
 import { canUseRecruitmentMenu, hasFullLeadAccess, recruitmentSession, requiredEnv } from "@/lib/recruitment-api";
 import { loadUniversalRecruitmentPermissions, matchUniversalRole } from "@/lib/recruitment-menu-roles";
 import {
@@ -37,6 +38,7 @@ type HistoryRow = {
   id?: string;
   lead_id: string;
   event_type: string;
+  field_name?: string | null;
   new_value: string | null;
   actor_profile_id: string | null;
   actor_email: string | null;
@@ -122,6 +124,7 @@ export async function GET(request: Request) {
 
     if (!session.allLocations && !session.locationIds.length) {
       return NextResponse.json({
+        view, activity: [],
         from, to, users: [], lifecycle: [],
         totals: { handled:0, attempts:0, interviews:0, completed:0, selected:0, joined:0, retained30:0, deliveries:0 },
         opsSync: { available:true, matchedAssociates:0, latestActivityDate:null }
@@ -138,13 +141,38 @@ export async function GET(request: Request) {
       if (!unrestrictedLeadScope && session.roleIds.length) query = query.in("role_id", session.roleIds);
       return query;
     };
+    if (view === "telecaller") {
+      const events = await loadAllSupabaseRows<HistoryRow>((start, end) => supabaseAdmin!
+        .from("recruitment_lead_history")
+        .select("id,lead_id,event_type,field_name,new_value,actor_profile_id,actor_email,metadata,created_at")
+        .eq("company_id", companyId)
+        .in("event_type", ["status_change", "contact_attempt", "field_update", "workforce_joining_record"])
+        .gte("created_at", istTimestamp(from)).lte("created_at", istTimestamp(to, true))
+        .order("created_at", { ascending: false }).order("id", { ascending: false }).range(start, end) as any);
+      const ids = [...new Set(events.map(event => event.lead_id))];
+      // Scope every touched lead before attributing activity. Do not read the
+      // entire lead register, operations history or onboarding roster for a day.
+      const [leadPages, profiles] = await Promise.all([
+        Promise.all(chunks(ids).map(ids => loadAllSupabaseRows<LeadRow>((start, end) => leadQuery()
+          .in("id", ids).order("id", { ascending: true }).range(start, end) as any))),
+        ids.length ? loadAllSupabaseRows<any>((start, end) => supabaseAdmin!.from("profiles")
+          .select("id,full_name,email,role").eq("company_id", companyId)
+          .order("id", { ascending: true }).range(start, end) as any) : Promise.resolve([])
+      ]);
+      const allPerformance = canUseRecruitmentMenu(session, "Recruiter Performance", "all", "workforce")
+        || canUseRecruitmentMenu(session, "Performance Center", "all", "workforce");
+      return NextResponse.json({ view, from, to, activity: buildCallingActivity({
+        leads: leadPages.flat(), profiles, events, from, to,
+        personalProfileId: session.recruitmentFunction === "telecaller" && !allPerformance ? session.profileId : undefined
+      }) }, { headers: { "Cache-Control": "private, no-store" } });
+    }
     const leads = await loadAllSupabaseRows<LeadRow>((pageFrom, pageTo) =>
       leadQuery().order("id", { ascending:true }).range(pageFrom, pageTo) as any
     );
     const leadIds = leads.map((lead) => lead.id);
     const leadById = new Map(leads.map((lead) => [lead.id, lead]));
 
-    const historyColumns = "id,lead_id,event_type,new_value,actor_profile_id,actor_email,metadata,created_at";
+    const historyColumns = "id,lead_id,event_type,field_name,new_value,actor_profile_id,actor_email,metadata,created_at";
     const leadIdSet = new Set(leadIds);
     const [profiles, companyPeriodHistory, companyJoiningHistory, fieldExecutives] = await Promise.all([
       loadAllSupabaseRows<any>((pageFrom, pageTo) => supabaseAdmin!.from("profiles")

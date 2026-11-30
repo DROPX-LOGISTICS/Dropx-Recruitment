@@ -16,7 +16,7 @@ export const recruitmentMenuCatalog = [
   { id: "WhatsApp Messages", label: "WhatsApp Messages", group: "Communication", workspaces: ["workforce", "hr"] },
   { id: "Reports", label: "Operational Reports", group: "Performance", workspaces: ["workforce", "hr"] },
   { id: "Performance Center", label: "Recruitment Performance Center", group: "Performance", workspaces: ["workforce"] },
-  { id: "Recruiter Performance", label: "Telecaller Performance", group: "Performance", workspaces: ["workforce"] },
+  { id: "Recruiter Performance", label: "Calling Performance", group: "Performance", workspaces: ["workforce"] },
   { id: "Field Recruitment", label: "Field Recruiter Performance", group: "Performance", workspaces: ["workforce"] },
   { id: "Influencer Performance", label: "Influencer Performance", group: "Performance", workspaces: ["workforce"] },
   { id: "Field Expense Approvals", label: "Field Expense Approvals", group: "Performance", workspaces: ["workforce"] },
