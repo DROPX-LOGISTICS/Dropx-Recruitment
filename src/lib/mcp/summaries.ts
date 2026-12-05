@@ -7,6 +7,7 @@ import {
 } from "@/lib/recruitment-menu-roles";
 import { storedAdDelivery } from "@/lib/meta-ad-delivery";
 import { currentRequisitionStatuses, remainingRequisitionOpenings } from "@/lib/hr-recruitment-overview";
+import { loadCapacityDemand } from "@/lib/capacity-demand";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { indiaDate, parseIsoDate } from "@/lib/mcp/dates";
 import type { RecruitMcpAuthContext } from "@/lib/mcp/authorization";
@@ -295,5 +296,182 @@ export async function summarizeReportsSnapshot(auth: RecruitMcpAuthContext, args
       viewAllowed: workspaces.some((workspace) => canUseRecruitmentMenu(auth, "Reports", "view", workspace))
     })),
     note: "MCP exposes report availability only. Download XLSX exports from Recruit UI."
+  };
+}
+
+export async function summarizeWorkforceCommandCenter(auth: RecruitMcpAuthContext) {
+  if (!supabaseAdmin) throw Object.assign(new Error("Database unavailable."), { code: -32000 });
+  requireToolMenus(auth, { menuIds: ["Workforce Plan"], name: "", description: "", inputSchema: {} });
+  const staleBefore = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
+  const [pendencyResult, locationResult] = await Promise.all([
+    supabaseAdmin.rpc("recruitment_dashboard_summary_counts", {
+      p_company_id: auth.companyId,
+      p_stream: "workforce",
+      p_scope_location_ids: auth.allLocations ? null : (auth.locationIds.length ? auth.locationIds : null),
+      p_scope_role_ids: auth.roleIds.length ? auth.roleIds : null,
+      p_filter_location_ids: null,
+      p_filter_role_ids: null,
+      p_stale_before: staleBefore
+    }).single(),
+    supabaseAdmin
+      .from("recruitment_locations")
+      .select("id,code,name")
+      .eq("company_id", auth.companyId)
+      .eq("is_active", true)
+      .limit(500)
+  ]);
+  if (pendencyResult.error) throw Object.assign(new Error(pendencyResult.error.message), { code: -32000 });
+  if (locationResult.error) throw Object.assign(new Error(locationResult.error.message), { code: -32000 });
+  const row = pendencyResult.data as {
+    total: number; no_status: number; no_response: number; call_back: number;
+    interviews: number; joined: number; pending_24h: number; unmapped: number;
+  };
+  const permittedLocations = auth.allLocations
+    ? locationResult.data ?? []
+    : (locationResult.data ?? []).filter((loc) => auth.locationIds.includes(loc.id));
+  return {
+    asOf: indiaDate(),
+    stream: "workforce",
+    permittedStationCount: permittedLocations.length,
+    pendency: {
+      total: Number(row.total),
+      noStatus: Number(row.no_status),
+      noResponse: Number(row.no_response),
+      callBack: Number(row.call_back),
+      interviews: Number(row.interviews),
+      joined: Number(row.joined),
+      pending24h: Number(row.pending_24h),
+      unmapped: Number(row.unmapped)
+    }
+  };
+}
+
+export async function summarizeCapacityDemand(auth: RecruitMcpAuthContext) {
+  if (!supabaseAdmin) throw Object.assign(new Error("Database unavailable."), { code: -32000 });
+  requireToolMenus(auth, { menuIds: ["Workforce Plan"], name: "", description: "", inputSchema: {} });
+  let stationQuery = supabaseAdmin
+    .from("stations")
+    .select("station_code,station_name")
+    .eq("company_id", auth.companyId)
+    .eq("is_active", true)
+    .order("station_code");
+  if (!auth.allLocations && auth.locationIds.length) {
+    const locResult = await supabaseAdmin
+      .from("recruitment_locations")
+      .select("code")
+      .eq("company_id", auth.companyId)
+      .in("id", auth.locationIds)
+      .eq("is_active", true);
+    if (locResult.error) throw Object.assign(new Error(locResult.error.message), { code: -32000 });
+    const codes = (locResult.data ?? []).map((l) => String(l.code ?? "").trim().toUpperCase()).filter(Boolean);
+    stationQuery = stationQuery.in("station_code", codes.length ? codes : ["__NONE__"]);
+  }
+  const stationResult = await stationQuery.limit(200);
+  if (stationResult.error) throw Object.assign(new Error(stationResult.error.message), { code: -32000 });
+  const locations = (stationResult.data ?? []).map((s) => ({
+    code: String(s.station_code ?? "").trim().toUpperCase(),
+    name: String(s.station_name ?? "").trim()
+  }));
+  if (!locations.length) return { asOf: indiaDate(), rows: [], totalStations: 0 };
+  const demand = await loadCapacityDemand({
+    companyId: auth.companyId,
+    date: indiaDate(-1),
+    locations,
+    includeBalanced: false
+  });
+  return {
+    asOf: indiaDate(-1),
+    totalStations: locations.length,
+    rows: demand.rows.map((row) => ({
+      stationCode: row.stationCode,
+      stationName: row.stationName,
+      workload: row.workload,
+      currentHeadcount: row.currentHeadcount,
+      requiredHeadcount: row.requiredHeadcount,
+      hiringGap: row.gap,
+      targetSpr: row.targetSpr
+    }))
+  };
+}
+
+export async function summarizeOnboarding(auth: RecruitMcpAuthContext) {
+  if (!supabaseAdmin) throw Object.assign(new Error("Database unavailable."), { code: -32000 });
+  const hasFieldOnboarding = canUseRecruitmentMenu(auth, "Field Executive Onboarding", "view", "workforce");
+  const hasDaOnboarding = canUseRecruitmentMenu(auth, "DA In-app Onboarding", "view", "workforce");
+  if (!hasFieldOnboarding && !hasDaOnboarding) {
+    throw Object.assign(new Error("Permission denied for onboarding menus."), { code: -32003 });
+  }
+  const results: Record<string, number> = {};
+  if (hasFieldOnboarding) {
+    const fieldResult = await supabaseAdmin
+      .from("workforce")
+      .select("onboarding_status", { count: "exact" })
+      .eq("company_id", auth.companyId)
+      .limit(10000);
+    if (!fieldResult.error) {
+      const byStatus = new Map<string, number>();
+      for (const row of fieldResult.data ?? []) {
+        const key = String(row.onboarding_status ?? "unknown").trim() || "unknown";
+        byStatus.set(key, (byStatus.get(key) ?? 0) + 1);
+      }
+      results["workforce_total"] = fieldResult.count ?? (fieldResult.data ?? []).length;
+      for (const [status, count] of byStatus) {
+        results[`workforce_${status}`] = count;
+      }
+    }
+  }
+  if (hasDaOnboarding) {
+    const daQuery = supabaseAdmin
+      .from("recruitment_leads")
+      .select("status", { count: "exact" })
+      .eq("company_id", auth.companyId)
+      .eq("archived", false)
+      .in("status", ["joined", "onboarding", "training", "active"]);
+    const daResult = await daQuery.limit(10000);
+    if (!daResult.error) {
+      const byStatus = new Map<string, number>();
+      for (const row of daResult.data ?? []) {
+        const key = String(row.status ?? "unknown").trim() || "unknown";
+        byStatus.set(key, (byStatus.get(key) ?? 0) + 1);
+      }
+      for (const [status, count] of byStatus) {
+        results[`lead_${status}`] = count;
+      }
+    }
+  }
+  return {
+    asOf: indiaDate(),
+    stages: results,
+    note: "Counts only — no names or contact details."
+  };
+}
+
+export async function summarizeFieldOps(auth: RecruitMcpAuthContext, args: Record<string, unknown>) {
+  if (!supabaseAdmin) throw Object.assign(new Error("Database unavailable."), { code: -32000 });
+  requireToolMenus(auth, { menuIds: ["Field Recruitment"], name: "", description: "", inputSchema: {} });
+  const to = parseIsoDate(args.to) ?? indiaDate();
+  const from = parseIsoDate(args.from) ?? indiaDate(-7);
+  if (from > to) throw Object.assign(new Error("Invalid from/to ISO dates."), { code: -32602 });
+  const dutyResult = await supabaseAdmin
+    .from("recruitment_field_duties")
+    .select("executive_id,duty_date,location_id,check_in_at")
+    .eq("company_id", auth.companyId)
+    .gte("duty_date", from)
+    .lte("duty_date", to)
+    .limit(5000);
+  if (dutyResult.error) throw Object.assign(new Error(dutyResult.error.message), { code: -32000 });
+  const rows = dutyResult.data ?? [];
+  const daysWithDuty = new Set(rows.map((r) => r.duty_date)).size;
+  const uniqueExecutives = new Set(rows.map((r) => r.executive_id).filter(Boolean)).size;
+  const checkedIn = rows.filter((r) => r.check_in_at).length;
+  return {
+    asOf: to,
+    from,
+    to,
+    daysWithDutyLogs: daysWithDuty,
+    uniqueFieldExecutivesOnDuty: uniqueExecutives,
+    totalDutyShifts: rows.length,
+    checkedInShifts: checkedIn,
+    note: "Counts only — no executive names or location coordinates."
   };
 }

@@ -61,6 +61,14 @@ export async function callMcpTool(
       return summaries.summarizeRequisitions(auth);
     case "recruit_reports_snapshot":
       return summaries.summarizeReportsSnapshot(auth, args);
+    case "recruit_workforce_command_center":
+      return summaries.summarizeWorkforceCommandCenter(auth);
+    case "recruit_capacity_demand":
+      return summaries.summarizeCapacityDemand(auth);
+    case "recruit_onboarding_summary":
+      return summaries.summarizeOnboarding(auth);
+    case "recruit_field_ops_summary":
+      return summaries.summarizeFieldOps(auth, args);
     default:
       throw Object.assign(new Error(`Unknown tool: ${name}`), { code: -32601 });
   }

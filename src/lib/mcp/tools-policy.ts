@@ -77,6 +77,40 @@ export const MCP_READ_ONLY_TOOLS: McpToolDefinition[] = [
     description: "List operational report types available to the caller (no XLSX export or row dumps).",
     menuIds: ["Reports"],
     inputSchema: { type: "object", properties: { ...streamProp } }
+  },
+  {
+    name: "recruit_workforce_command_center",
+    description: "Read-only workforce action board: ad pendency + capacity gap by station/designation (no PII).",
+    menuIds: ["Workforce Plan"],
+    workspaces: ["workforce"],
+    inputSchema: { type: "object", properties: {} }
+  },
+  {
+    name: "recruit_capacity_demand",
+    description: "Read-only hiring capacity demand: workload, current headcount, required headcount and gap by station.",
+    menuIds: ["Workforce Plan", "Dashboard"],
+    workspaces: ["workforce"],
+    inputSchema: { type: "object", properties: {} }
+  },
+  {
+    name: "recruit_onboarding_summary",
+    description: "Read-only DA / field-executive onboarding pipeline counts by stage (no names or contact details).",
+    menuIds: ["Field Executive Onboarding", "DA In-app Onboarding"],
+    workspaces: ["workforce"],
+    inputSchema: { type: "object", properties: {} }
+  },
+  {
+    name: "recruit_field_ops_summary",
+    description: "Read-only field-executive duty and attendance summary for a date range (counts only, no PII).",
+    menuIds: ["Field Recruitment"],
+    workspaces: ["workforce"],
+    inputSchema: {
+      type: "object",
+      properties: {
+        from: { type: "string", description: "ISO start date YYYY-MM-DD. Defaults to 7 days ago." },
+        to: { type: "string", description: "ISO end date YYYY-MM-DD. Defaults to today." }
+      }
+    }
   }
 ];
 
