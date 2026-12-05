@@ -115,7 +115,7 @@ export const MCP_READ_ONLY_TOOLS: McpToolDefinition[] = [
   {
     name: "recruit_leads_query",
     description:
-      "Filtered lead list (no phone/email). Returns lead ID, status, station, role, city, source, created date, remarks and attempt counts. Use to find leads for a specific station/role, screen for experience keywords in remarks, or check pipeline health. Max 100 rows per call; use page for more.",
+      "Filtered lead list. Returns name, phone, status, station, role, city, source, created date, remarks and attempt counts. Use to find leads for a specific station/role, list candidates with contact details, or screen for experience keywords in remarks. Max 100 rows per call; use page for more.",
     menuIds: ["All Leads", "Dashboard"],
     inputSchema: {
       type: "object",

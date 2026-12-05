@@ -465,7 +465,7 @@ export async function queryLeads(auth: RecruitMcpAuthContext, args: Record<strin
   let query = supabaseAdmin
     .from("recruitment_leads")
     .select(
-      "id,status,city,source,ad_name,remarks,lead_created_at,updated_at,total_attempts,no_response_attempts,call_back_attempts,recruitment_locations(code,name),recruitment_roles(code,name)",
+      "id,full_name,phone,status,city,source,ad_name,remarks,lead_created_at,updated_at,total_attempts,no_response_attempts,call_back_attempts,recruitment_locations(code,name),recruitment_roles(code,name)",
       { count: "exact" }
     )
     .eq("company_id", auth.companyId)
@@ -520,10 +520,10 @@ export async function queryLeads(auth: RecruitMcpAuthContext, args: Record<strin
   type LocationRelation = { code: string; name: string } | null;
   type RoleRelation = { code: string; name: string } | null;
   const rows = (result.data ?? []).map((row: {
-    id: string; status: string | null; city: string | null; source: string | null;
-    ad_name: string | null; remarks: string | null; lead_created_at: string | null;
-    updated_at: string | null; total_attempts: number | null; no_response_attempts: number | null;
-    call_back_attempts: number | null;
+    id: string; full_name: string | null; phone: string | null; status: string | null;
+    city: string | null; source: string | null; ad_name: string | null; remarks: string | null;
+    lead_created_at: string | null; updated_at: string | null; total_attempts: number | null;
+    no_response_attempts: number | null; call_back_attempts: number | null;
     recruitment_locations: LocationRelation | LocationRelation[];
     recruitment_roles: RoleRelation | RoleRelation[];
   }) => {
@@ -531,6 +531,8 @@ export async function queryLeads(auth: RecruitMcpAuthContext, args: Record<strin
     const role = Array.isArray(row.recruitment_roles) ? row.recruitment_roles[0] : row.recruitment_roles;
     return {
       id: row.id,
+      name: row.full_name,
+      phone: row.phone,
       status: row.status ?? "new",
       stationCode: loc?.code ?? null,
       stationName: loc?.name ?? null,
@@ -553,8 +555,7 @@ export async function queryLeads(auth: RecruitMcpAuthContext, args: Record<strin
     page,
     limit,
     total: result.count ?? rows.length,
-    rows,
-    note: "No phone or email returned. Use remarks to screen for experience keywords."
+    rows
   };
 }
 
