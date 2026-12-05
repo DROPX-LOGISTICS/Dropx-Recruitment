@@ -69,6 +69,10 @@ export async function callMcpTool(
       return summaries.summarizeOnboarding(auth);
     case "recruit_field_ops_summary":
       return summaries.summarizeFieldOps(auth, args);
+    case "recruit_leads_query":
+      return summaries.queryLeads(auth, args);
+    case "recruit_lead_screening_results":
+      return summaries.queryLeadScreeningResults(auth, args);
     default:
       throw Object.assign(new Error(`Unknown tool: ${name}`), { code: -32601 });
   }

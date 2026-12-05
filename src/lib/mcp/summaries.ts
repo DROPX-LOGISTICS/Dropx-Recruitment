@@ -446,6 +446,170 @@ export async function summarizeOnboarding(auth: RecruitMcpAuthContext) {
   };
 }
 
+export async function queryLeads(auth: RecruitMcpAuthContext, args: Record<string, unknown>) {
+  if (!supabaseAdmin) throw Object.assign(new Error("Database unavailable."), { code: -32000 });
+  const stream = resolveStream(args);
+  if (stream !== "workforce" && stream !== "hr") {
+    throw Object.assign(new Error("stream must be 'workforce' or 'hr'."), { code: -32602 });
+  }
+  requireToolMenus(auth, { menuIds: ["All Leads"], name: "", description: "", inputSchema: {} }, { stream });
+  const page = Math.max(1, Number(args.page ?? 1));
+  const limit = Math.min(100, Math.max(10, Number(args.limit ?? 50)));
+  const stationCodes = Array.isArray(args.stationCodes) ? (args.stationCodes as string[]).filter(Boolean) : [];
+  const roleCodes = Array.isArray(args.roleCodes) ? (args.roleCodes as string[]).filter(Boolean) : [];
+  const statuses = Array.isArray(args.statuses) ? (args.statuses as string[]).filter(Boolean) : [];
+  const search = typeof args.search === "string" ? args.search.trim() : "";
+  const leadFrom = parseIsoDate(args.leadFrom);
+  const leadTo = parseIsoDate(args.leadTo);
+
+  let query = supabaseAdmin
+    .from("recruitment_leads")
+    .select(
+      "id,status,city,source,ad_name,remarks,lead_created_at,updated_at,total_attempts,no_response_attempts,call_back_attempts,recruitment_locations(code,name),recruitment_roles(code,name)",
+      { count: "exact" }
+    )
+    .eq("company_id", auth.companyId)
+    .eq("archived", false);
+  query = applyLeadScope(query, auth, stream) as typeof query;
+
+  if (stationCodes.length) {
+    const locResult = await supabaseAdmin
+      .from("recruitment_locations")
+      .select("id")
+      .eq("company_id", auth.companyId)
+      .in("code", stationCodes);
+    if (locResult.error) throw Object.assign(new Error(locResult.error.message), { code: -32000 });
+    const ids = (locResult.data ?? []).map((r) => r.id);
+    query = ids.length
+      ? (query as any).in("location_id", ids)
+      : (query as any).eq("id", "00000000-0000-0000-0000-000000000000");
+  }
+  if (roleCodes.length) {
+    const roleResult = await supabaseAdmin
+      .from("recruitment_roles")
+      .select("id")
+      .eq("company_id", auth.companyId)
+      .in("code", roleCodes);
+    if (roleResult.error) throw Object.assign(new Error(roleResult.error.message), { code: -32000 });
+    const ids = (roleResult.data ?? []).map((r) => r.id);
+    query = ids.length
+      ? (query as any).in("role_id", ids)
+      : (query as any).eq("id", "00000000-0000-0000-0000-000000000000");
+  }
+  if (statuses.length) {
+    const expanded = [...statuses];
+    if (expanded.includes("new") && !expanded.includes("")) expanded.push("");
+    query = (expanded.length > 1
+      ? (query as any).in("status", expanded)
+      : (query as any).eq("status", expanded[0])) as typeof query;
+  }
+  if (leadFrom) query = (query as any).gte("lead_created_at", `${leadFrom}T00:00:00+05:30`);
+  if (leadTo) query = (query as any).lte("lead_created_at", `${leadTo}T23:59:59+05:30`);
+  if (search) {
+    const safe = search.replace(/[%(),]/g, " ").trim();
+    if (safe) query = (query as any).or(`city.ilike.%${safe}%,source.ilike.%${safe}%,ad_name.ilike.%${safe}%,remarks.ilike.%${safe}%`);
+  }
+
+  const from = (page - 1) * limit;
+  const result = await (query as any)
+    .order("lead_created_at", { ascending: false })
+    .order("id", { ascending: false })
+    .range(from, from + limit - 1);
+  if (result.error) throw Object.assign(new Error(result.error.message), { code: -32000 });
+
+  type LocationRelation = { code: string; name: string } | null;
+  type RoleRelation = { code: string; name: string } | null;
+  const rows = (result.data ?? []).map((row: {
+    id: string; status: string | null; city: string | null; source: string | null;
+    ad_name: string | null; remarks: string | null; lead_created_at: string | null;
+    updated_at: string | null; total_attempts: number | null; no_response_attempts: number | null;
+    call_back_attempts: number | null;
+    recruitment_locations: LocationRelation | LocationRelation[];
+    recruitment_roles: RoleRelation | RoleRelation[];
+  }) => {
+    const loc = Array.isArray(row.recruitment_locations) ? row.recruitment_locations[0] : row.recruitment_locations;
+    const role = Array.isArray(row.recruitment_roles) ? row.recruitment_roles[0] : row.recruitment_roles;
+    return {
+      id: row.id,
+      status: row.status ?? "new",
+      stationCode: loc?.code ?? null,
+      stationName: loc?.name ?? null,
+      roleCode: role?.code ?? null,
+      roleName: role?.name ?? null,
+      city: row.city,
+      source: row.source,
+      adName: row.ad_name,
+      remarks: row.remarks,
+      leadCreatedAt: row.lead_created_at,
+      updatedAt: row.updated_at,
+      totalAttempts: row.total_attempts ?? 0,
+      noResponseAttempts: row.no_response_attempts ?? 0,
+      callBackAttempts: row.call_back_attempts ?? 0
+    };
+  });
+  return {
+    asOf: indiaDate(),
+    stream,
+    page,
+    limit,
+    total: result.count ?? rows.length,
+    rows,
+    note: "No phone or email returned. Use remarks to screen for experience keywords."
+  };
+}
+
+export async function queryLeadScreeningResults(auth: RecruitMcpAuthContext, args: Record<string, unknown>) {
+  if (!supabaseAdmin) throw Object.assign(new Error("Database unavailable."), { code: -32000 });
+  const rawIds = Array.isArray(args.leadIds) ? (args.leadIds as string[]).filter(Boolean).slice(0, 50) : [];
+  if (!rawIds.length) throw Object.assign(new Error("leadIds must be a non-empty array."), { code: -32602 });
+  const canScreen = canUseRecruitmentMenu(auth, "AI Fit Review", "view", "hr")
+    || canUseRecruitmentMenu(auth, "Screening", "view", "hr")
+    || canUseRecruitmentMenu(auth, "All Leads", "view", "workforce");
+  if (!canScreen) {
+    throw Object.assign(new Error("Permission denied for screening results."), { code: -32003 });
+  }
+  const appResult = await supabaseAdmin
+    .from("recruitment_applications")
+    .select("id,lead_id")
+    .eq("company_id", auth.companyId)
+    .in("lead_id", rawIds);
+  if (appResult.error) throw Object.assign(new Error(appResult.error.message), { code: -32000 });
+  const appIds = (appResult.data ?? []).map((r) => r.id);
+  if (!appIds.length) return { asOf: indiaDate(), rows: [], note: "No applications found for the given lead IDs." };
+  const appByLeadId = new Map((appResult.data ?? []).map((r) => [r.lead_id, r.id]));
+  const screenResult = await supabaseAdmin
+    .from("recruitment_ai_screening_results")
+    .select("application_id,fit_score,recommendation,summary,strengths,gaps,confidence,created_at,reviewer_decision")
+    .eq("company_id", auth.companyId)
+    .in("application_id", appIds)
+    .order("created_at", { ascending: false });
+  if (screenResult.error) throw Object.assign(new Error(screenResult.error.message), { code: -32000 });
+  const latestByApp = new Map<string, typeof screenResult.data[0]>();
+  for (const row of screenResult.data ?? []) {
+    if (!latestByApp.has(row.application_id)) latestByApp.set(row.application_id, row);
+  }
+  const leadByAppId = new Map([...appByLeadId.entries()].map(([leadId, appId]) => [appId, leadId]));
+  const rows = rawIds.map((leadId) => {
+    const appId = appByLeadId.get(leadId);
+    const screen = appId ? latestByApp.get(appId) : null;
+    if (!screen) return { leadId, hasScreening: false };
+    return {
+      leadId,
+      hasScreening: true,
+      fitScore: screen.fit_score,
+      recommendation: screen.recommendation,
+      summary: screen.summary,
+      strengths: screen.strengths,
+      gaps: screen.gaps,
+      confidence: screen.confidence,
+      reviewerDecision: screen.reviewer_decision,
+      screenedAt: screen.created_at
+    };
+  });
+  void leadByAppId;
+  return { asOf: indiaDate(), rows };
+}
+
 export async function summarizeFieldOps(auth: RecruitMcpAuthContext, args: Record<string, unknown>) {
   if (!supabaseAdmin) throw Object.assign(new Error("Database unavailable."), { code: -32000 });
   requireToolMenus(auth, { menuIds: ["Field Recruitment"], name: "", description: "", inputSchema: {} });

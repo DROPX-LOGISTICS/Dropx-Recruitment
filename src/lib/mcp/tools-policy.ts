@@ -111,6 +111,59 @@ export const MCP_READ_ONLY_TOOLS: McpToolDefinition[] = [
         to: { type: "string", description: "ISO end date YYYY-MM-DD. Defaults to today." }
       }
     }
+  },
+  {
+    name: "recruit_leads_query",
+    description:
+      "Filtered lead list (no phone/email). Returns lead ID, status, station, role, city, source, created date, remarks and attempt counts. Use to find leads for a specific station/role, screen for experience keywords in remarks, or check pipeline health. Max 100 rows per call; use page for more.",
+    menuIds: ["All Leads", "Dashboard"],
+    inputSchema: {
+      type: "object",
+      properties: {
+        stream: { type: "string", description: "workforce or hr (required)." },
+        stationCodes: {
+          type: "array",
+          items: { type: "string" },
+          description: "Filter to specific station codes, e.g. [\"KTUO\"]."
+        },
+        roleCodes: {
+          type: "array",
+          items: { type: "string" },
+          description: "Filter to specific role/designation codes, e.g. [\"TL\", \"DA\"]."
+        },
+        statuses: {
+          type: "array",
+          items: { type: "string" },
+          description: "Filter by status values, e.g. [\"new\", \"no_response\", \"call_back\"]."
+        },
+        search: {
+          type: "string",
+          description: "Full-text search across city, source, ad_name and remarks."
+        },
+        leadFrom: { type: "string", description: "ISO date YYYY-MM-DD — created on or after." },
+        leadTo: { type: "string", description: "ISO date YYYY-MM-DD — created on or before." },
+        page: { type: "number", description: "Page number, 1-based. Defaults to 1." },
+        limit: { type: "number", description: "Rows per page, max 100. Defaults to 50." }
+      },
+      required: ["stream"]
+    }
+  },
+  {
+    name: "recruit_lead_screening_results",
+    description:
+      "AI screening scores and summaries for a set of lead IDs (from recruit_leads_query). Returns fit_score, recommendation, strengths, gaps and summary per lead. No PII.",
+    menuIds: ["AI Fit Review", "Screening", "All Leads"],
+    inputSchema: {
+      type: "object",
+      properties: {
+        leadIds: {
+          type: "array",
+          items: { type: "string" },
+          description: "Lead IDs to fetch screening results for (max 50)."
+        }
+      },
+      required: ["leadIds"]
+    }
   }
 ];
 
