@@ -531,9 +531,8 @@ export async function ingestMetaLeadgenValue(value: LeadgenValue, sourceSystem =
     advertisedLocationId: ad.route.locationId,
     advertisedStationCode: ad.route.parsed.stationCode
   });
-  // The ad name is the recruitment routing source of truth. Campaign, ad-set,
-  // and Meta ad IDs may change while the actual recruitment application stays
-  // the same.
+  // The ad remains the application identity and attribution source. The
+  // candidate PIN determines the receiving station independently of that identity.
   const key = canonicalApplicationKey(ad.adName, phone, resolvedMetaLeadId);
   if (!key) throw new Error(`Lead ${value.leadgen_id} has no usable identity.`);
 
@@ -572,7 +571,7 @@ export async function ingestMetaLeadgenValue(value: LeadgenValue, sourceSystem =
       ad_id: ad.id,
       ad_name: ad.adName,
       source: "meta",
-      status: ad.route.routeStatus === "unmapped" ? "unmapped" : "",
+      status: !pincodeRoute.locationId || !ad.route.roleId ? "unmapped" : "",
       questionnaire: fields,
       duplicate_count: 1,
       lead_created_at: lead.created_time

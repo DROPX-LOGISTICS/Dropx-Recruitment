@@ -1,58 +1,41 @@
-import { describe, expect, it } from "vitest";
-import { chooseWorkforceStationCode, normalizeIndianPostCode } from "./workforce-pincode-routing";
-
-describe("workforce PIN-code routing", () => {
-  it("normalizes a six-digit Indian PIN code", () => {
-    expect(normalizeIndianPostCode("673 614")).toBe("673614");
-    expect(normalizeIndianPostCode("67361")).toBeNull();
+import { beforeEach, describe, expect, it, vi } from "vitest";
+const { rpc } = vi.hoisted(() => ({ rpc: vi.fn() }));
+vi.mock("./supabase-admin", () => ({ supabaseAdmin: { rpc } }));
+import { normalizeIndianPostCode, resolveWorkforceLeadLocation } from "./workforce-pincode-routing";
+const input = { companyId: "company", postCode: "671 121", stream: "workforce",
+  advertisedLocationId: "klza", advertisedStationCode: "KLZA" };
+beforeEach(() => rpc.mockReset());
+describe("candidate PIN routing", () => {
+  it("normalizes valid PINs and rejects incomplete/zero PINs", () => {
+    expect(normalizeIndianPostCode("671 121")).toBe("671121");
+    expect(normalizeIndianPostCode("67112")).toBeNull();
+    expect(normalizeIndianPostCode("000000")).toBeNull();
   });
-
-  it("routes supplied Flipkart PIN mappings before ad station", () => {
-    expect(chooseWorkforceStationCode({
-      postCode: "673525", stream: "workforce", advertisedStationCode: "QLDA"
-    })).toMatchObject({ stationCode: "PMB", source: "manual_override" });
-    expect(chooseWorkforceStationCode({
-      postCode: "673527", stream: "workforce", advertisedStationCode: "PMB"
-    })).toMatchObject({ stationCode: "CHM", source: "manual_override" });
-    expect(chooseWorkforceStationCode({
-      postCode: "754001", stream: "workforce", advertisedStationCode: "PMB"
-    })).toMatchObject({ stationCode: "PHN", source: "manual_override" });
+  it("overrides an ad station with the current master route", async () => {
+    rpc.mockResolvedValue({data:[{post_code:"671121",location_id:"kgqc",station_code:"KGQC",source:"station_pincode"}]});
+    expect(await resolveWorkforceLeadLocation(input)).toEqual({postCode:"671121",locationId:"kgqc",stationCode:"KGQC",source:"station_pincode"});
+    expect(rpc).toHaveBeenCalledWith("recruitment_resolve_pincode_routes",{p_company_id:"company",p_post_codes:["671121"]});
   });
-
-  it("uses service-network ownership and delivery evidence for split PINs", () => {
-    expect(chooseWorkforceStationCode({
-      postCode: "673614",
-      stream: "workforce",
-      advertisedStationCode: null,
-      networkStationCodes: ["QLDA", "PMB"],
-      deliveredStationCodes: ["QLDA", "QLDA", "PMB"]
-    })).toMatchObject({ stationCode: "QLDA", source: "service_network" });
+  it("reads changed master mappings afresh without station hardcoding", async () => {
+    rpc.mockResolvedValueOnce({data:[{post_code:"671121",location_id:"one",station_code:"ONE",source:"service_network"}]})
+      .mockResolvedValueOnce({data:[{post_code:"671121",location_id:"two",station_code:"TWO",source:"service_network"}]});
+    expect((await resolveWorkforceLeadLocation(input)).locationId).toBe("one");
+    expect((await resolveWorkforceLeadLocation(input)).locationId).toBe("two");
   });
-
-  it("uses delivered shipment history when no network master owns the PIN", () => {
-    expect(chooseWorkforceStationCode({
-      postCode: "673614",
-      stream: "workforce",
-      advertisedStationCode: null,
-      deliveredStationCodes: ["QLDA", "QLDA", "PMB"]
-    })).toMatchObject({ stationCode: "QLDA", source: "delivered_shipments" });
+  it.each([null,"12","000000"])("does not reroute invalid PIN %s", async postCode => {
+    expect((await resolveWorkforceLeadLocation({...input,postCode})).locationId).toBe("klza");
+    expect(rpc).not.toHaveBeenCalled();
   });
-
-  it("keeps the advertised station when no station serves the PIN", () => {
-    expect(chooseWorkforceStationCode({
-      postCode: "999999", stream: "workforce", advertisedStationCode: "PMB"
-    })).toMatchObject({ stationCode: "PMB", source: "advertised_station" });
+  it("leaves HR routing alone", async () => {
+    expect((await resolveWorkforceLeadLocation({...input,stream:"hr"})).locationId).toBe("klza");
+    expect(rpc).not.toHaveBeenCalled();
   });
-
-  it("preserves an XPT ad station over unrelated delivery coverage", () => {
-    expect(chooseWorkforceStationCode({ postCode: "670702", stream: "workforce",
-      advertisedStationCode: "TLPB-XPT", deliveredStationCodes: ["TLPB", "TLPB", "KLZA"],
-      networkStationCodes: ["TLPB"] })).toMatchObject({ stationCode: "TLPB-XPT", source: "advertised_station" });
+  it("retains the ad station for unknown or ambiguous coverage", async () => {
+    rpc.mockResolvedValue({data:[]});
+    expect((await resolveWorkforceLeadLocation(input)).source).toBe("advertised_station");
   });
-
-  it("never PIN-routes HR candidates", () => {
-    expect(chooseWorkforceStationCode({
-      postCode: "673525", stream: "hr", advertisedStationCode: "QLDA"
-    })).toMatchObject({ stationCode: "QLDA", source: "advertised_station" });
+  it("retries lookup errors instead of silently routing to the wrong station", async () => {
+    rpc.mockResolvedValue({error:{message:"database unavailable"}});
+    await expect(resolveWorkforceLeadLocation(input)).rejects.toThrow("Candidate PIN routing failed");
   });
 });
