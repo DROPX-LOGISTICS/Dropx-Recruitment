@@ -44,7 +44,7 @@ update recruitment_leads l set location_id=p.new_location,
   archived_at=case when p.reset_distance then null else l.archived_at end,
   callback_at=case when p.reset_distance then null else l.callback_at end,
   follow_up_at=case when p.reset_distance then null else l.follow_up_at end,
-  assigned_profile_id=null,updated_at=now()
+  updated_at=now()
 from pin_repair p where l.id=p.id and l.company_id=p.company_id;
 
 -- Already sent messages remain history. Unsent old-location messages must not retry.
@@ -54,6 +54,5 @@ from pin_repair p where o.company_id=p.company_id and o.lead_id=p.id
   and o.sent_at is null and o.status in ('queued','retry','error');
 
 select count(*) corrected,count(*) filter(where reset_distance) long_distance_cleared,
-  count(*) filter(where reset_distance and old_archived) reopened,
-  count(*) filter(where old_assignee is not null) old_assignees_cleared from pin_repair;
+  count(*) filter(where reset_distance and old_archived) reopened from pin_repair;
 commit;
