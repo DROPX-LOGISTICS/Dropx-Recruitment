@@ -621,4 +621,8 @@ dl{display:grid;grid-template-columns:minmax(110px,35%) 1fr;gap:8px 12px;margin:
 
 @media(max-width:720px){.workspace>header{flex-wrap:wrap}}
 
-.meta-poster-guidance{display:grid;gap:5px;padding:10px 12px;border:1px solid #e1e6ee;border-radius:8px;background:#f7f9fc;font-size:11px;line-height:1.45;color:#56647c}.meta-poster-guidance strong{color:#202b40;font-size:12px}.meta-poster-guidance span{display:block}
+.meta-poster-guidance{display:grid;gap:7px;min-width:0;padding:12px 14px;border:1px solid #b9d5f5;border-left:4px solid #2563a6;border-radius:10px;background:#eff6ff;font-size:12px;line-height:1.5;color:#334b68}
+.meta-poster-guidance-heading{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}
+.meta-poster-guidance strong{color:#173b66;font-size:13px}
+.meta-poster-guidance-icon{display:inline-flex;align-items:center;justify-content:center;flex:0 0 20px;width:20px;height:20px;border-radius:50%;background:#2563a6;color:#fff;font-size:13px;font-weight:700;font-style:normal}
+.meta-poster-guidance-size{display:inline-block;padding:2px 8px;border:1px solid #b9d5f5;border-radius:999px;background:#fff;color:#173b66;font-size:12px;font-weight:700}
