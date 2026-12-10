@@ -300,6 +300,6 @@ export async function GET(request: Request) {
     error: [...discoveryErrors, ...errors, ...(adSyncError ? [`Ad sync: ${adSyncError}`] : [])].slice(0, 20).join(" | ") || null
   });
   if (intakeFailed) console.error("Recruitment Meta cron partial failure", JSON.stringify(summary));
-  else console.info("Recruitment Meta cron summary", JSON.stringify(summary));
+  else if (saved > 0 || adSync !== null) console.info("Recruitment Meta cron summary", JSON.stringify(summary));
   return NextResponse.json(summary, { status });
 }

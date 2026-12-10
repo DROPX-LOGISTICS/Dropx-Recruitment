@@ -1743,7 +1743,7 @@ function FieldRecruitment({ data, token, showManualPunchApprovals = false }: { d
     finally{setLoading(false);}
   },[from,to,token]);
   useEffect(()=>{
-    const timer=window.setInterval(()=>{if(document.visibilityState==="visible")void load(true);},30_000);
+    const timer=window.setInterval(()=>{if(document.visibilityState==="visible")void load(true);},90_000);
     return()=>window.clearInterval(timer);
   },[load]);
   const apply=()=>void load(false);

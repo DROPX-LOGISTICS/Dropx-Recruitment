@@ -14,11 +14,11 @@
     },
     {
       "path": "/api/cron/recruitment-meta",
-      "schedule": "*/5 * * * *"
+      "schedule": "*/15 * * * *"
     },
     {
       "path": "/api/cron/recruitment-whatsapp",
-      "schedule": "*/5 * * * *"
+      "schedule": "*/10 * * * *"
     }
   ],
   "regions": [
