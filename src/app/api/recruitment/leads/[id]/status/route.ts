@@ -6,6 +6,13 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { loadWorkforceConfig } from "@/lib/recruitment-workforce-config";
 import type { RecruitmentMenuId } from "@/lib/recruitment-menu-roles";
 import { workforceInterviewActionOptions } from "@/lib/workforce-interview-lifecycle";
+import { isInterviewScheduleStatus } from "@/lib/interview-destination";
+import {
+  InterviewDestinationError,
+  resolveInterviewDestination,
+  supersedePendingInterviewMessages,
+  type ResolvedInterviewDestination
+} from "@/lib/interview-destination-server";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -34,13 +41,13 @@ export async function PATCH(request: Request, { params }: { params: { id: string
     if (!supabaseAdmin) throw new Error("Supabase is not configured.");
     const session = await recruitmentSession(request);
     if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    const body = await request.json() as { status?: string; remarks?: string; callbackAt?: string; interviewAt?: string; retry?: boolean; menu?: string };
+    const body = await request.json() as { status?: string; remarks?: string; callbackAt?: string; interviewAt?: string; retry?: boolean; menu?: string; interviewDestination?: unknown };
     const nextStatus = String(body.status ?? "").trim();
     const companyId = requiredEnv("RECRUITMENT_COMPANY_ID");
     const workforceConfig = await loadWorkforceConfig(companyId);
     const current = await supabaseAdmin
       .from("recruitment_leads")
-      .select("id, status, location_id, role_id, stream, remarks, phone, full_name, callback_at, assigned_profile_id, total_attempts, no_response_attempts, call_back_attempts, recruitment_roles(name)")
+      .select("id, status, location_id, role_id, stream, remarks, phone, full_name, callback_at, updated_at, assigned_profile_id, total_attempts, no_response_attempts, call_back_attempts, recruitment_roles(name)")
       .eq("company_id", companyId)
       .eq("id", params.id)
       .maybeSingle();
@@ -84,7 +91,27 @@ export async function PATCH(request: Request, { params }: { params: { id: string
     if (nextStatus === "call_back") update.callback_at = body.callbackAt || current.data.callback_at;
     if (["interview_scheduled", "interview_rescheduled"].includes(nextStatus)) {
       if (!body.interviewAt) return NextResponse.json({ error: "Interview date and time are required." }, { status: 400 });
+      if (!Number.isFinite(Date.parse(String(body.interviewAt)))) {
+        return NextResponse.json({ error: "Enter a valid interview date and time." }, { status: 400 });
+      }
       update.follow_up_at = body.interviewAt;
+    }
+    let destination: ResolvedInterviewDestination | null = null;
+    if (isInterviewScheduleStatus(nextStatus) && current.data.stream === "workforce") {
+      try {
+        destination = await resolveInterviewDestination(companyId, {
+          id: current.data.id,
+          phone: current.data.phone,
+          full_name: current.data.full_name,
+          stream: current.data.stream,
+          location_id: current.data.location_id
+        }, body.interviewDestination);
+      } catch (error) {
+        if (error instanceof InterviewDestinationError) return NextResponse.json({ error: error.message }, { status: 400 });
+        throw error;
+      }
+    } else if (body.interviewDestination != null) {
+      return NextResponse.json({ error: "Interview station and contact can only be changed when scheduling a Workforce interview." }, { status: 400 });
     }
     const attempt = contactAttemptUpdate({
       nextStatus,
@@ -96,14 +123,18 @@ export async function PATCH(request: Request, { params }: { params: { id: string
     Object.assign(update, attempt.fields);
     const actualStatus = attempt.actualStatus;
     if (nextStatus === "archived") Object.assign(update, { archived: true, archived_at: now });
-    const saved = await supabaseAdmin
+    let saveQuery = supabaseAdmin
       .from("recruitment_leads")
       .update(update)
       .eq("company_id", companyId)
-      .eq("id", params.id)
-      .select("id, status, updated_at")
-      .single();
+      .eq("id", params.id);
+    // Two recruiters scheduling at once must not mix their interview details.
+    if (destination?.record && current.data.updated_at) saveQuery = saveQuery.eq("updated_at", current.data.updated_at);
+    const saved = await saveQuery.select("id, status, updated_at").maybeSingle();
     if (saved.error) throw new Error(saved.error.message);
+    if (!saved.data) {
+      return NextResponse.json({ error: "This lead was just updated by someone else. Refresh and try again." }, { status: 409 });
+    }
     const history = await supabaseAdmin.from("recruitment_lead_history").insert({
       company_id: companyId,
       lead_id: params.id,
@@ -119,14 +150,22 @@ export async function PATCH(request: Request, { params }: { params: { id: string
         source_portal: "recruit",
         requested_status: nextStatus,
         retry: isRetry,
-        recruitment_function: session.recruitmentFunction ?? null
+        recruitment_function: session.recruitmentFunction ?? null,
+        ...(destination?.record ? { interview_destination: destination.record, interview_destination_changed: destination.changed } : {})
       }
     });
     if (history.error) throw new Error(history.error.message);
     let notificationWarning = "";
+    if (destination?.changed && destination.revision) {
+      try {
+        await supersedePendingInterviewMessages(companyId, current.data.id, destination.revision);
+      } catch (error) {
+        console.error("Unable to replace pending interview messages", error);
+      }
+    }
     if (nextStatus === "no_response" || nextStatus === "interview_scheduled" || nextStatus === "interview_rescheduled") {
       try {
-        const contact = current.data.location_id
+        const contact = current.data.location_id && !destination?.override
           ? await supabaseAdmin.from("recruitment_location_contacts")
               .select("address,latitude,longitude,poc_mobile")
               .eq("company_id", companyId).eq("location_id", current.data.location_id).maybeSingle()
@@ -141,8 +180,10 @@ export async function PATCH(request: Request, { params }: { params: { id: string
             stream: current.data.stream,
             location_id: current.data.location_id,
             recruitment_roles: current.data.recruitment_roles as { name?: string | null } | null,
-            recruitment_locations: contact.data
+            recruitment_locations: contact.data,
+            interview_override: destination?.override ?? null
           },
+          destinationRevision: destination?.revision ?? null,
           trigger: nextStatus === "no_response" ? "no_response" : "interview",
           anchor: nextStatus === "no_response"
             ? `${Number(current.data.no_response_attempts || 0) + 1}`

@@ -626,3 +626,4 @@ dl{display:grid;grid-template-columns:minmax(110px,35%) 1fr;gap:8px 12px;margin:
 .meta-poster-guidance strong{color:#173b66;font-size:13px}
 .meta-poster-guidance-icon{display:inline-flex;align-items:center;justify-content:center;flex:0 0 20px;width:20px;height:20px;border-radius:50%;background:#2563a6;color:#fff;font-size:13px;font-weight:700;font-style:normal}
 .meta-poster-guidance-size{display:inline-block;padding:2px 8px;border:1px solid #b9d5f5;border-radius:999px;background:#fff;color:#173b66;font-size:12px;font-weight:700}
+.interview-destination-note,.workforce-table .interview-destination-note{display:block;color:#b51f51;font-weight:700;white-space:normal;overflow-wrap:anywhere}

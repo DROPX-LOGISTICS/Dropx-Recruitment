@@ -10,6 +10,7 @@ export type ReplayCandidateLead = {
 export type ReplayCandidate = {
   trigger: Extract<LeadNotificationTrigger, "no_response" | "interview">;
   anchor: string;
+  destinationRevision?: string;
 };
 
 export type ReplayOutboxRow = {
@@ -45,6 +46,12 @@ export function outboxCoversReplayCandidate(
 ) {
   if (outboxNotificationTrigger(row) !== candidate.trigger) return false;
   const savedAnchor = String(row.notification_context?.anchor ?? "").trim();
+  if (candidate.trigger === "interview") {
+    // Messages for an earlier station or contact choice never cover the current one.
+    if (String(row.notification_context?.destination_revision ?? "") !== (candidate.destinationRevision ?? "")) return false;
+    // Browsers send "...000Z" while Postgres returns "...+00:00" for the same instant.
+    if (savedAnchor && Date.parse(savedAnchor) === Date.parse(candidate.anchor)) return true;
+  }
   if (savedAnchor) return savedAnchor === candidate.anchor;
   const eventTime = Date.parse(String(latestEventAt ?? ""));
   const createdTime = Date.parse(String(row.created_at ?? ""));

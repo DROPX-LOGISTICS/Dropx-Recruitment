@@ -1,4 +1,6 @@
 import { withLeadProximity } from "@/lib/lead-proximity-data";
+import { activeInterviewDestination, isInterviewScheduleStatus } from "@/lib/interview-destination";
+import { loadInterviewDestinations } from "@/lib/interview-destination-server";
 import { compareLeadProximity } from "@/lib/lead-proximity";
 import { NextResponse } from "next/server";
 import { applyLeadScope, canUseRecruitmentMenu, recruitmentSession, requiredEnv } from "@/lib/recruitment-api";
@@ -210,11 +212,23 @@ export async function GET(request: Request) {
       operationalOwnerByStationCode
     ) : null;
 
-    const receivedTimes = includeMetaIntake
-      ? await loadMetaReceivedTimes(companyId, (result.data ?? []).map((lead: any) => lead.id))
-      : null;
+    const scheduledIds = includeMetaIntake
+      ? (result.data ?? []).filter((lead: any) => isInterviewScheduleStatus(lead.status)).map((lead: any) => lead.id)
+      : [];
+    const [receivedTimes, destinations] = await Promise.all([
+      includeMetaIntake ? loadMetaReceivedTimes(companyId, (result.data ?? []).map((lead: any) => lead.id)) : null,
+      scheduledIds.length
+        ? loadInterviewDestinations(companyId, scheduledIds).catch((error) => {
+            console.error("Interview destinations unavailable for queue", error);
+            return null;
+          })
+        : null
+    ]);
     const leads = receivedTimes
-      ? (result.data ?? []).map((lead: any) => ({ ...lead, meta_received_at: receivedTimes.get(lead.id) ?? null }))
+      ? (result.data ?? []).map((lead: any) => {
+          const destination = activeInterviewDestination(destinations?.get(lead.id), lead.location_id);
+          return { ...lead, meta_received_at: receivedTimes.get(lead.id) ?? null, ...(destination ? { interview_destination: destination } : {}) };
+        })
       : result.data ?? [];
     return NextResponse.json({ leads, total: result.count ?? 0, page, limit, facets });
   } catch (error) {

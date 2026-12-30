@@ -15,6 +15,8 @@ import {
   replayCandidateForLead
 } from "@/lib/recruitment-whatsapp-log";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { activeInterviewDestination } from "@/lib/interview-destination";
+import { interviewOverrideContact, loadInterviewDestinations } from "@/lib/interview-destination-server";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -190,6 +192,9 @@ async function replayLeads(companyId: string, session: NonNullable<Awaited<Retur
 }
 
 async function prepareReplayCandidates(companyId: string, eligible: Awaited<ReturnType<typeof replayLeads>>) {
+  const destinations = await loadInterviewDestinations(companyId, eligible
+    .filter((item) => item.candidate.trigger === "interview" && item.lead.stream === "workforce")
+    .map((item) => item.lead.id as string));
   const locationIds = [...new Set(eligible.map((item) => item.lead.location_id).filter(Boolean))] as string[];
   const [connection, contacts, locations] = await Promise.all([
     getConnectionConfig("whatsapp"),
@@ -208,7 +213,11 @@ async function prepareReplayCandidates(companyId: string, eligible: Awaited<Retu
   const rules = notificationRulesFromConfig(connection?.publicConfig ?? {});
   const contactByLocation = new Map((contacts.data ?? []).map((item: any) => [item.location_id, item]));
   const locationById = new Map((locations.data ?? []).map((item: any) => [item.id, item]));
-  return eligible.map((item) => {
+  return eligible.map((entry) => {
+    const destination = entry.candidate.trigger === "interview" ? destinations.get(entry.lead.id) : undefined;
+    const item = destination
+      ? { ...entry, candidate: { ...entry.candidate, destinationRevision: destination.revision } }
+      : entry;
     try {
       if (!normalizePhone(item.lead.phone)) throw new Error("Candidate mobile number is missing or invalid.");
       const rule = rules.find((row) => row.stream === item.lead.stream && row.trigger === item.candidate.trigger);
@@ -220,7 +229,8 @@ async function prepareReplayCandidates(companyId: string, eligible: Awaited<Retu
       const preparedTemplate = buildNotificationTemplate(item.candidate.trigger, {
         ...item.lead,
         recruitment_roles: relation(item.lead.recruitment_roles),
-        recruitment_locations: station
+        recruitment_locations: station,
+        interview_override: interviewOverrideContact(activeInterviewDestination(destination, item.lead.location_id))
       }, rule);
       return { ...item, preparedTemplate, blockedReason: "" };
     } catch (error) {
@@ -320,6 +330,7 @@ export async function POST(request: Request) {
             },
             trigger: item.candidate.trigger,
             anchor: item.candidate.anchor,
+            destinationRevision: item.candidate.destinationRevision,
             preparedTemplate: item.preparedTemplate ?? undefined
           });
           if (result.queued) queued++;

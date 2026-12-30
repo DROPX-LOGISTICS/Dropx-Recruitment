@@ -1,5 +1,7 @@
 "use client";
 import MultiFilter from "./MultiFilter";
+import InterviewScheduleDialog from "./InterviewScheduleDialog";
+import { interviewDestinationSummary, isInterviewScheduleStatus, parseInterviewDestination, type InterviewDestination, type InterviewDestinationInput } from "@/lib/interview-destination";
 import CallingPerformance from "./CallingPerformance";
 import { facetRows } from "@/lib/dependent-filters";
 
@@ -81,6 +83,7 @@ type Lead = {
   meta_received_at?: string | null;
   proximity?: {km:number|null;basis:string;reason?:string;localPin?:boolean};
   location_id?: string | null; role_id?: string | null;
+  interview_destination?: InterviewDestination | null;
   callback_at: string | null; follow_up_at: string | null; duplicate_count: number;
   total_attempts: number; no_response_attempts: number; call_back_attempts: number;
   assigned_profile_id?: string | null;
@@ -90,7 +93,9 @@ type Lead = {
   recruitment_locations: { code: string; name: string } | null;
   recruitment_roles: { code: string; name: string } | null;
 };
-type LeadDetail = { lead: any; history: any[]; interviews?: any[]; messages: any[]; sources: any[]; documents?: any[] };
+type StatusUpdateDetails = {interviewAt?:string|null;callbackAt?:string|null;remarks?:string;interviewDestination?:InterviewDestinationInput|null};
+type StatusUpdater = (lead:Lead,status:string,details?:StatusUpdateDetails)=>Promise<string|void>;
+type LeadDetail = { lead: any; history: any[]; interviewDestination?: InterviewDestination | null; interviews?: any[]; messages: any[]; sources: any[]; documents?: any[] };
 
 const emptyLeadFilters = emptyRecruitFilters;
 const headers = (token: string) => {
@@ -157,6 +162,11 @@ const statusTone = (status: string) => {
   return "neutral";
 };
 const leadHistoryDescription = (event: any) => {
+  const base = baseLeadHistoryDescription(event);
+  const destination = event?.metadata?.interview_destination_changed ? parseInterviewDestination(event.metadata.interview_destination) : null;
+  return destination ? `${base} · ${interviewDestinationSummary(destination)}` : base;
+};
+const baseLeadHistoryDescription = (event: any) => {
   if (event?.remarks) return String(event.remarks);
   if (event?.field_name && event?.old_value !== event?.new_value) {
     return `${String(event.field_name).replaceAll("_", " ")}: ${event.old_value || "—"} → ${event.new_value || "—"}`;
@@ -427,13 +437,9 @@ export default function RecruitmentApp() {
 
   useEffect(() => { if (user) void load(); }, [active, page, stream, user, routeRevision]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function updateStatus(lead: Lead, status: string, details: {
-    interviewAt?: string | null;
-    callbackAt?: string | null;
-    remarks?: string;
-  } = {}) {
-    if (!status || !token) return;
-    if (!canEditMenu(stream,active)) { setError(`Your role has View access only for ${active}.`); return; }
+  async function updateStatus(lead: Lead, status: string, details: StatusUpdateDetails = {}): Promise<string|void> {
+    if (!status || !token) return "Session expired.";
+    if (!canEditMenu(stream,active)) { const message = `Your role has View access only for ${active}.`; setError(message); return message; }
     setBusy(true); setError("");
     try {
       const response = await fetch(`/api/recruitment/leads/${lead.id}/status`, {
@@ -444,19 +450,30 @@ export default function RecruitmentApp() {
           menu: active,
           interviewAt: details.interviewAt,
           callbackAt: details.callbackAt,
-          remarks: details.remarks || undefined
+          remarks: details.remarks || undefined,
+          interviewDestination: details.interviewDestination
         })
       });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error);
-      if (payload.notificationWarning) setError(payload.notificationWarning);
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || "Unable to update lead.");
+      detailCache.current.delete(lead.id);
       await load();
+      if (selectedLead?.lead.id === lead.id) {
+        fetchLeadDetail(lead.id)
+          .then((fresh) => setSelectedLead((current) => current?.lead.id === lead.id ? fresh : current))
+          .catch(() => {});
+      }
+      // load() clears the banner, so the warning has to follow it.
+      if (payload.notificationWarning) setError(payload.notificationWarning);
       if (stream === "workforce" && active === "Interviews" && status === "joined") {
         detailCache.current.delete(lead.id);
         await openLead(lead.id, true);
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to update lead.");
+      const message = caught instanceof Error ? caught.message : "Unable to update lead.";
+      // The interview dialog shows its own errors.
+      if (!(stream === "workforce" && isInterviewScheduleStatus(status))) setError(message);
+      return message;
     } finally { setBusy(false); }
   }
 
@@ -888,7 +905,7 @@ function WorkforceQueue({ leads, selected, busy, active, token, statusOptions, c
   statusOptions:any[];
   canEdit:boolean;
   open: (id:string)=>Promise<void>;
-  update: (lead:Lead,status:string,details?:{interviewAt?:string|null;callbackAt?:string|null;remarks?:string})=>Promise<void>;
+  update: StatusUpdater;
   retry: (lead:Lead)=>Promise<void>;
   refresh: (id:string)=>Promise<void>;
 }) {
@@ -903,7 +920,7 @@ function WorkforceMobileCard({ lead, now, detail, busy, active, token, statusOpt
   lead:Lead; now:number; detail:LeadDetail|null; busy:boolean; active:string; token:string; statusOptions:any[];
   canEdit:boolean;
   open:(id:string)=>Promise<void>;
-  update:(lead:Lead,status:string,details?:{interviewAt?:string|null;callbackAt?:string|null;remarks?:string})=>Promise<void>;
+  update: StatusUpdater;
   retry:(lead:Lead)=>Promise<void>; refresh:(id:string)=>Promise<void>;
 }) {
   const phone=phoneDigits(lead.phone);
@@ -915,10 +932,11 @@ function WorkforceMobileCard({ lead, now, detail, busy, active, token, statusOpt
       <i>{detail?"⌃":"⌄"}</i>
     </button>
     <LeadDistance lead={lead}/>
+    <InterviewDestinationNote lead={lead}/>
     <div className="mobile-lead-contact"><a href={`tel:+91${phone}`}>{displayPhone(lead.phone)}</a>{phone.length===10?<><a href={`tel:+91${phone}`} aria-label={`Call ${lead.full_name||"candidate"}`}>Call</a><a href={`https://wa.me/91${phone}`} target="_blank" rel="noreferrer" aria-label={`WhatsApp ${lead.full_name||"candidate"}`}>WhatsApp</a></>:null}</div>
     {detail?<div className="mobile-lead-expanded">
       <dl className="mobile-lead-facts"><span><dt>Designation</dt><dd>{lead.recruitment_roles?.name||"Unmapped"}</dd></span><span><dt>Meta received (IST)</dt><dd><MetaReceivedTime value={lead.meta_received_at} now={now}/></dd></span><span><dt>Updated</dt><dd>{lead.updated_at?new Date(lead.updated_at).toLocaleString("en-IN",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):"—"}</dd></span><span><dt>Owner</dt><dd>{lead.last_updated_profile?.full_name||lead.last_updated_profile?.email||"System"}</dd></span></dl>
-      <div className="mobile-status-control">{active==="Interviews"?<InterviewOutcomeControl lead={lead} busy={busy} canEdit={canEdit} update={update} options={statusOptions}/>:<LeadStatusControl lead={lead} busy={busy} canEdit={canEdit} update={update} options={statusOptions}/>} {canEdit&&active==="No Response / Call Back"&&["no_response","call_back"].includes(lead.status)?<button className="retry-action" disabled={busy} onClick={()=>void retry(lead)}>Retry ({lead.status==="no_response"?lead.no_response_attempts:lead.call_back_attempts})</button>:null}</div>
+      <div className="mobile-status-control">{active==="Interviews"?<InterviewOutcomeControl lead={lead} token={token} menu={active} busy={busy} canEdit={canEdit} update={update} options={statusOptions}/>:<LeadStatusControl lead={lead} token={token} menu={active} busy={busy} canEdit={canEdit} update={update} options={statusOptions}/>} {canEdit&&active==="No Response / Call Back"&&["no_response","call_back"].includes(lead.status)?<button className="retry-action" disabled={busy} onClick={()=>void retry(lead)}>Retry ({lead.status==="no_response"?lead.no_response_attempts:lead.call_back_attempts})</button>:null}</div>
       {lead.remarks||lead.follow_up_at||lead.callback_at?<p className="mobile-lead-remark">{lead.remarks||"Scheduled"}{lead.follow_up_at?` · ${new Date(lead.follow_up_at).toLocaleString("en-IN")}`:lead.callback_at?` · ${new Date(lead.callback_at).toLocaleString("en-IN")}`:""}</p>:null}
       <WorkforceDetailPanel detail={detail} active={active} token={token} busy={busy} canEdit={canEdit} refresh={refresh}/>
     </div>:null}
@@ -927,7 +945,7 @@ function WorkforceMobileCard({ lead, now, detail, busy, active, token, statusOpt
 
 function WorkforceDetailPanel({detail,active,token,busy,canEdit,refresh}:{detail:LeadDetail;active:string;token:string;busy:boolean;canEdit:boolean;refresh:(id:string)=>Promise<void>}) {
   const answers=visibleQuestionnaireEntries(detail.lead.questionnaire);
-  return <div className="inline-answer-panel"><section><h3>Application answers</h3>{answers.length?<dl>{answers.map(([key,val])=><span key={key}><dt>{key.replaceAll("_"," ")}</dt><dd>{String(val||"—")}</dd></span>)}</dl>:<p>No additional questions were submitted for this form.</p>}</section><section><h3>Station contact</h3><dl><span><dt>Address</dt><dd>{detail.lead.recruitment_locations?.address||"—"}</dd></span><span><dt>POC</dt><dd>{detail.lead.recruitment_locations?.poc_name||"—"}</dd></span><span><dt>Mobile</dt><dd>{detail.lead.recruitment_locations?.poc_mobile||"—"}</dd></span></dl></section><section className="lead-history-panel"><h3>Lead history <small>{detail.history.length} updates</small></h3><p className="panel-help">Owner: {detail.lead.assigned_profile?.full_name||detail.lead.assigned_profile?.email||"Assigned automatically on first update"}</p><div className="lead-history-list">{detail.history.map((event:any)=><div className="timeline-row" key={event.id}><b>{String(event.event_type).replaceAll("_"," ")}</b><span>{leadHistoryDescription(event)}</span><small>{new Date(event.created_at).toLocaleString("en-IN",{dateStyle:"medium",timeStyle:"medium"})}{event.actor_email?` • ${event.actor_email}`:" • System"}</small></div>)}{!detail.history.length?<p>No updates recorded yet.</p>:null}</div></section>{active==="Interviews"&&canEdit&&detail.lead.status==="joined"?<JoiningRecord lead={detail.lead} history={detail.history} token={token} busy={busy} refresh={refresh}/>:null}</div>;
+  return <div className="inline-answer-panel"><section><h3>Application answers</h3>{answers.length?<dl>{answers.map(([key,val])=><span key={key}><dt>{key.replaceAll("_"," ")}</dt><dd>{String(val||"—")}</dd></span>)}</dl>:<p>No additional questions were submitted for this form.</p>}</section><section><h3>{detail.interviewDestination?"Interview station contact":"Station contact"}</h3>{detail.interviewDestination?<><dl><span><dt>Station</dt><dd>{detail.interviewDestination.station_code}{detail.interviewDestination.station_name?` — ${detail.interviewDestination.station_name}`:""}</dd></span><span><dt>Address</dt><dd>{detail.interviewDestination.address||"—"}</dd></span><span><dt>POC</dt><dd>{detail.interviewDestination.poc_name||"—"}</dd></span><span><dt>Mobile</dt><dd>{detail.interviewDestination.poc_mobile||"—"}</dd></span></dl><p className="panel-help">Changed for this candidate&apos;s interview. Lead remains assigned to {detail.lead.recruitment_locations?.code||"no station"}.</p></>:<dl><span><dt>Address</dt><dd>{detail.lead.recruitment_locations?.address||"—"}</dd></span><span><dt>POC</dt><dd>{detail.lead.recruitment_locations?.poc_name||"—"}</dd></span><span><dt>Mobile</dt><dd>{detail.lead.recruitment_locations?.poc_mobile||"—"}</dd></span></dl>}</section><section className="lead-history-panel"><h3>Lead history <small>{detail.history.length} updates</small></h3><p className="panel-help">Owner: {detail.lead.assigned_profile?.full_name||detail.lead.assigned_profile?.email||"Assigned automatically on first update"}</p><div className="lead-history-list">{detail.history.map((event:any)=><div className="timeline-row" key={event.id}><b>{String(event.event_type).replaceAll("_"," ")}</b><span>{leadHistoryDescription(event)}</span><small>{new Date(event.created_at).toLocaleString("en-IN",{dateStyle:"medium",timeStyle:"medium"})}{event.actor_email?` • ${event.actor_email}`:" • System"}</small></div>)}{!detail.history.length?<p>No updates recorded yet.</p>:null}</div></section>{active==="Interviews"&&canEdit&&detail.lead.status==="joined"?<JoiningRecord lead={detail.lead} history={detail.history} token={token} busy={busy} refresh={refresh}/>:null}</div>;
 }
 
 function visibleQuestionnaireEntries(questionnaire:any):Array<[string,unknown]> {
@@ -958,7 +976,7 @@ function WorkforceLeadRow({ lead, now, detail, busy, active, token, statusOption
   statusOptions:any[];
   canEdit:boolean;
   open: (id:string)=>Promise<void>;
-  update: (lead:Lead,status:string,details?:{interviewAt?:string|null;callbackAt?:string|null;remarks?:string})=>Promise<void>;
+  update: StatusUpdater;
   retry: (lead:Lead)=>Promise<void>;
   refresh:(id:string,savedLead?:Record<string,unknown>|null)=>Promise<void>;
 }) {
@@ -967,9 +985,9 @@ function WorkforceLeadRow({ lead, now, detail, busy, active, token, statusOption
       <td className="queue-candidate"><b>{lead.full_name||"Unnamed"}</b>{lead.email?<small title={lead.email}>{lead.email}</small>:null}</td>
       <td className="candidate-location"><b title={lead.city||""}>{lead.city||"—"}</b><small>{lead.post_code||"No pincode"}</small><LeadDistance lead={lead}/></td>
       <td className="queue-phone"><a className="large-phone" href={`tel:+91${phoneDigits(lead.phone)}`}>{displayPhone(lead.phone)}</a>{phoneDigits(lead.phone).length===10?<div className="contact-actions"><a href={`tel:+91${phoneDigits(lead.phone)}`} aria-label={`Call ${lead.full_name||"candidate"}`}>Call</a><a href={`https://wa.me/91${phoneDigits(lead.phone)}`} target="_blank" rel="noreferrer" aria-label={`WhatsApp ${lead.full_name||"candidate"}`}>WA</a></div>:null}</td>
-      <td className="queue-role"><b>{lead.recruitment_roles?.name||"Unmapped designation"}</b><small>{lead.recruitment_locations?.code||"Unmapped station"}{lead.city?` • ${lead.city}`:""}</small></td>
+      <td className="queue-role"><b>{lead.recruitment_roles?.name||"Unmapped designation"}</b><small>{lead.recruitment_locations?.code||"Unmapped station"}{lead.city?` • ${lead.city}`:""}</small><InterviewDestinationNote lead={lead}/></td>
       <td className="queue-meta-received"><MetaReceivedTime value={lead.meta_received_at} now={now}/></td>
-      <td className="queue-status-cell">{active==="Interviews"?<InterviewOutcomeControl lead={lead} busy={busy} canEdit={canEdit} update={update} options={statusOptions}/>:<LeadStatusControl lead={lead} busy={busy} canEdit={canEdit} update={update} options={statusOptions}/>} {canEdit&&active==="No Response / Call Back"&&["no_response","call_back"].includes(lead.status)?<button className="retry-action" disabled={busy} onClick={()=>void retry(lead)}>Retry ({lead.status==="no_response"?lead.no_response_attempts:lead.call_back_attempts})</button>:null}{lead.remarks||lead.follow_up_at||lead.callback_at?<small className="queue-remark" title={`${lead.remarks||""}${lead.follow_up_at?` • ${new Date(lead.follow_up_at).toLocaleString("en-IN")}`:lead.callback_at?` • ${new Date(lead.callback_at).toLocaleString("en-IN")}`:""}`}>{lead.remarks||"Scheduled"}{lead.follow_up_at?` • ${new Date(lead.follow_up_at).toLocaleString("en-IN")}`:lead.callback_at?` • ${new Date(lead.callback_at).toLocaleString("en-IN")}`:""}</small>:null}</td>
+      <td className="queue-status-cell">{active==="Interviews"?<InterviewOutcomeControl lead={lead} token={token} menu={active} busy={busy} canEdit={canEdit} update={update} options={statusOptions}/>:<LeadStatusControl lead={lead} token={token} menu={active} busy={busy} canEdit={canEdit} update={update} options={statusOptions}/>} {canEdit&&active==="No Response / Call Back"&&["no_response","call_back"].includes(lead.status)?<button className="retry-action" disabled={busy} onClick={()=>void retry(lead)}>Retry ({lead.status==="no_response"?lead.no_response_attempts:lead.call_back_attempts})</button>:null}{lead.remarks||lead.follow_up_at||lead.callback_at?<small className="queue-remark" title={`${lead.remarks||""}${lead.follow_up_at?` • ${new Date(lead.follow_up_at).toLocaleString("en-IN")}`:lead.callback_at?` • ${new Date(lead.callback_at).toLocaleString("en-IN")}`:""}`}>{lead.remarks||"Scheduled"}{lead.follow_up_at?` • ${new Date(lead.follow_up_at).toLocaleString("en-IN")}`:lead.callback_at?` • ${new Date(lead.callback_at).toLocaleString("en-IN")}`:""}</small>:null}</td>
       <td className="queue-updated" title={lead.lead_created_at?`Lead created ${new Date(lead.lead_created_at).toLocaleString("en-IN")}`:""}><b>{lead.updated_at?new Date(lead.updated_at).toLocaleString("en-IN",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):"—"}</b><small>By {lead.last_updated_profile?.full_name||lead.last_updated_profile?.email||"System"}</small></td>
       <td><button className="expand-action" disabled={busy} onClick={()=>void open(lead.id)}>{active==="Interviews"&&["selected","joined"].includes(lead.status)?"Onboard":detail?"Hide":"View"} {detail?"⌃":"⌄"}</button></td>
     </tr>
@@ -977,11 +995,17 @@ function WorkforceLeadRow({ lead, now, detail, busy, active, token, statusOption
   </>;
 }
 
-function LeadStatusControl({ lead, busy, canEdit, update, options }: {
-  lead:Lead;
+function InterviewDestinationNote({lead}:{lead:Lead}) {
+  const destination=lead.interview_destination;
+  if(!destination||!isInterviewScheduleStatus(lead.status))return null;
+  return <small className="interview-destination-note" title={[destination.station_name,destination.address].filter(Boolean).join(" · ")}>{interviewDestinationSummary(destination)}</small>;
+}
+
+function LeadStatusControl({ lead, token, menu, busy, canEdit, update, options }: {
+  lead:Lead; token:string; menu:string;
   busy:boolean;
   canEdit:boolean;
-  update:(lead:Lead,status:string,details?:{interviewAt?:string|null;callbackAt?:string|null;remarks?:string})=>Promise<void>;
+  update: StatusUpdater;
   options:any[];
 }) {
   const [next,setNext]=useState("");
@@ -998,15 +1022,16 @@ function LeadStatusControl({ lead, busy, canEdit, update, options }: {
     });
     setNext("");setWhen("");setRemarks("");
   }
-  const available=options.filter((item)=>item.isActive!==false&&item.code!==lead.status);
-  return <div className="compact-status"><span className={`status status-${lead.status||"new"} status-tone-${statusTone(lead.status||"new")}`}>{options.find((item)=>item.code===lead.status)?.label||statusLabel(lead.status||"new")}</span>{canEdit&&!lead.archived?<select aria-label={`Update ${lead.full_name||"lead"} status`} value={next} disabled={busy} onChange={(event)=>setNext(event.target.value)}><option value="">Change Status…</option>{available.map((item)=><option key={item.code} value={item.code}>{item.label}</option>)}</select>:null}{canEdit&&next?<div className="status-inline-editor">{needsDate?<input type="datetime-local" aria-label="Schedule date and time" value={when} onChange={(event)=>setWhen(event.target.value)}/>:null}<input aria-label="Status remarks" placeholder="Add remark (optional)" value={remarks} onChange={(event)=>setRemarks(event.target.value)}/><button disabled={(needsDate&&!when)||busy} onClick={()=>void apply()}>Save</button><button onClick={()=>{setNext("");setWhen("");setRemarks("");}}>×</button></div>:null}</div>;
+  // A rescheduled interview can be rescheduled again to correct its time or station.
+  const available=options.filter((item)=>item.isActive!==false&&(item.code!==lead.status||item.code==="interview_rescheduled"));
+  return <div className="compact-status"><span className={`status status-${lead.status||"new"} status-tone-${statusTone(lead.status||"new")}`}>{options.find((item)=>item.code===lead.status)?.label||statusLabel(lead.status||"new")}</span>{canEdit&&!lead.archived?<select aria-label={`Update ${lead.full_name||"lead"} status`} value={next} disabled={busy} onChange={(event)=>setNext(event.target.value)}><option value="">Change Status…</option>{available.map((item)=><option key={item.code} value={item.code}>{item.label}</option>)}</select>:null}{canEdit&&isInterviewScheduleStatus(next)?<InterviewScheduleDialog lead={lead} title={selectedOption?.label||statusLabel(next)} token={token} menu={menu} close={()=>{setNext("");setWhen("");setRemarks("");}} save={(details)=>update(lead,next,details)}/>:null}{canEdit&&next&&!isInterviewScheduleStatus(next)?<div className="status-inline-editor">{needsDate?<input type="datetime-local" aria-label="Schedule date and time" value={when} onChange={(event)=>setWhen(event.target.value)}/>:null}<input aria-label="Status remarks" placeholder="Add remark (optional)" value={remarks} onChange={(event)=>setRemarks(event.target.value)}/><button disabled={(needsDate&&!when)||busy} onClick={()=>void apply()}>Save</button><button onClick={()=>{setNext("");setWhen("");setRemarks("");}}>×</button></div>:null}</div>;
 }
 
-function InterviewOutcomeControl({ lead, busy, canEdit, update, options }: {
-  lead:Lead;
+function InterviewOutcomeControl({ lead, token, menu, busy, canEdit, update, options }: {
+  lead:Lead; token:string; menu:string;
   busy:boolean;
   canEdit:boolean;
-  update:(lead:Lead,status:string,details?:{interviewAt?:string|null;callbackAt?:string|null;remarks?:string})=>Promise<void>;
+  update: StatusUpdater;
   options:any[];
 }) {
   const [next,setNext]=useState("");
@@ -1024,7 +1049,7 @@ function InterviewOutcomeControl({ lead, busy, canEdit, update, options }: {
     });
     setNext("");setWhen("");setRemarks("");
   }
-  return <div className="compact-status interview-outcome"><span className={`status status-${lead.status||"new"} status-tone-${statusTone(lead.status||"new")}`}>{statusLabel(lead.status||"new")}</span>{canEdit?<select value={next} disabled={busy} aria-label={`Interview outcome for ${lead.full_name||"candidate"}`} onChange={(event)=>{setNext(event.target.value);setWhen("");setRemarks("");}}><option value="">Record Outcome…</option>{outcomes.map((item)=><option key={item.code} value={item.code}>{item.label}</option>)}</select>:null}{canEdit&&next?<div className="status-inline-editor">{needsDate?<input type="datetime-local" aria-label={selected?.scheduleType==="interview"?"New interview date and time":"Call back date and time"} value={when} onChange={(event)=>setWhen(event.target.value)}/>:null}<input placeholder="Remarks (optional)" value={remarks} onChange={(event)=>setRemarks(event.target.value)}/><button disabled={busy||(needsDate&&!when)} onClick={()=>void apply()}>Save</button><button onClick={()=>{setNext("");setWhen("");setRemarks("");}}>×</button></div>:null}</div>;
+  return <div className="compact-status interview-outcome"><span className={`status status-${lead.status||"new"} status-tone-${statusTone(lead.status||"new")}`}>{statusLabel(lead.status||"new")}</span>{canEdit?<select value={next} disabled={busy} aria-label={`Interview outcome for ${lead.full_name||"candidate"}`} onChange={(event)=>{setNext(event.target.value);setWhen("");setRemarks("");}}><option value="">Record Outcome…</option>{outcomes.map((item)=><option key={item.code} value={item.code}>{item.label}</option>)}</select>:null}{canEdit&&isInterviewScheduleStatus(next)?<InterviewScheduleDialog lead={lead} title={"Reschedule interview"} token={token} menu={menu} close={()=>{setNext("");setWhen("");setRemarks("");}} save={(details)=>update(lead,next,details)}/>:null}{canEdit&&next&&!isInterviewScheduleStatus(next)?<div className="status-inline-editor">{needsDate?<input type="datetime-local" aria-label={selected?.scheduleType==="interview"?"New interview date and time":"Call back date and time"} value={when} onChange={(event)=>setWhen(event.target.value)}/>:null}<input placeholder="Remarks (optional)" value={remarks} onChange={(event)=>setRemarks(event.target.value)}/><button disabled={busy||(needsDate&&!when)} onClick={()=>void apply()}>Save</button><button onClick={()=>{setNext("");setWhen("");setRemarks("");}}>×</button></div>:null}</div>;
 }
 
 function JoiningRecord({lead,history,token,busy,refresh}:{lead:any;history:any[];token:string;busy:boolean;refresh:(id:string)=>Promise<void>}) {
@@ -1650,7 +1675,7 @@ function InterviewOutcomeReport({ token, locations }: { token: string; locations
     {error?<p className="report-error">{error}</p>:null}
     <div className="interview-outcome-metrics">{[["Scheduled",summary.scheduled],["Reported",summary.reported],["Did not report",summary.didNotReport],["Not responding",summary.notResponding],["Not interested",summary.notInterested],["Rescheduled",summary.rescheduled],["Update pending",summary.updatePending]].map(([label,value])=><article className={label==="Update pending"&&Number(value)>0?"needs-action":""} key={label}><span>{label}</span><strong>{loading?"…":Number(value||0).toLocaleString("en-IN")}</strong></article>)}</div>
     <details className="interview-location-summary" open><summary>Location update status <span>{locationRows.filter((item:any)=>item.updatePending>0).length} locations need an update</span></summary><div className="table-scroll"><table><thead><tr><th>Location</th><th>Scheduled</th><th>Reported</th><th>Did not report</th><th>Not responding</th><th>Not interested</th><th>Rescheduled</th><th>Update pending</th></tr></thead><tbody>{locationRows.map((item:any)=><tr className={item.updatePending>0?"pending-row":""} key={item.stationCode}><td><b>{item.stationCode}</b><small>{item.stationName}</small></td><td>{item.scheduled}</td><td>{item.reported}</td><td>{item.didNotReport}</td><td>{item.notResponding}</td><td>{item.notInterested}</td><td>{item.rescheduled}</td><td><strong>{item.updatePending}</strong></td></tr>)}{!loading&&!locationRows.length?<tr><td colSpan={8}>No interviews matched this date range.</td></tr>:null}</tbody></table></div></details>
-    <details className="interview-candidate-detail"><summary>Candidate-level audit trail <span>{rows.length} candidates</span></summary><div className="table-scroll"><table><thead><tr><th>Candidate</th><th>Location</th><th>Interview</th><th>Outcome</th><th>Updated by</th><th>Source</th><th>Updated</th></tr></thead><tbody>{rows.map((item:any)=><tr key={item.id}><td><b>{item.candidate}</b><small>{displayPhone(item.phone)} · {item.designation}</small></td><td><b>{item.stationCode}</b><small>{item.stationName}</small></td><td>{item.scheduledAt?new Date(item.scheduledAt).toLocaleString("en-IN"):"—"}</td><td><span className={`interview-outcome interview-outcome-${item.outcome}`}>{item.outcomeLabel}</span>{item.remarks?<small>{item.remarks}</small>:null}</td><td><b>{item.updatedBy}</b><small>{item.updaterContact||"No contact"}</small></td><td>{item.source}</td><td>{item.updatedAt?new Date(item.updatedAt).toLocaleString("en-IN"):"—"}</td></tr>)}{!loading&&!rows.length?<tr><td colSpan={7}>No candidate outcomes matched this date range.</td></tr>:null}</tbody></table></div></details>
+    <details className="interview-candidate-detail"><summary>Candidate-level audit trail <span>{rows.length} candidates</span></summary><div className="table-scroll"><table><thead><tr><th>Candidate</th><th>Location</th><th>Interview</th><th>Outcome</th><th>Updated by</th><th>Source</th><th>Updated</th></tr></thead><tbody>{rows.map((item:any)=><tr key={item.id}><td><b>{item.candidate}</b><small>{displayPhone(item.phone)} · {item.designation}</small></td><td><b>{item.stationCode}</b><small>{item.stationName}</small>{item.interviewStationCode?<small className="interview-destination-note">Interview at {item.interviewStationCode}{item.interviewContact?` · ${item.interviewContact}`:""}</small>:null}</td><td>{item.scheduledAt?new Date(item.scheduledAt).toLocaleString("en-IN"):"—"}</td><td><span className={`interview-outcome interview-outcome-${item.outcome}`}>{item.outcomeLabel}</span>{item.remarks?<small>{item.remarks}</small>:null}</td><td><b>{item.updatedBy}</b><small>{item.updaterContact||"No contact"}</small></td><td>{item.source}</td><td>{item.updatedAt?new Date(item.updatedAt).toLocaleString("en-IN"):"—"}</td></tr>)}{!loading&&!rows.length?<tr><td colSpan={7}>No candidate outcomes matched this date range.</td></tr>:null}</tbody></table></div></details>
   </section>;
 }
 

@@ -1,0 +1,29 @@
+.backdrop.backdrop{z-index:1500}
+.dialog.dialog{width:min(520px,96vw);font-size:13px}
+.header.header{background:#fff;padding:16px 18px;gap:12px}
+.header h2{margin:0 0 4px;font-size:17px}
+.header p{font-size:12px;overflow-wrap:anywhere}
+.body{display:grid;gap:12px;padding:16px 18px}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.field{display:grid;gap:4px;min-width:0;font-size:11px;font-weight:650}
+.body input{box-sizing:border-box;width:100%;min-width:0;min-height:36px;border:1px solid #d8deea;border-radius:7px;padding:8px;background:#fff;color:#202b40;font:inherit;font-size:13px;font-weight:400}
+.body input:disabled{background:#f4f6f9;color:#7a8496}
+.body input[aria-invalid=true]{border-color:#c0282a}
+.preview{border:1px solid #e3e7ee;border-radius:9px;background:#f8fafc;padding:11px 12px}
+.previewHead{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px}
+.preview dl{display:grid;gap:7px;margin:9px 0 0}
+.preview dt{color:#667085;font-size:11px}
+.preview dd{margin:2px 0 0;line-height:1.4;overflow-wrap:anywhere}
+.preview a{color:#b51f51}
+.preview small{color:#667085}
+.note,.warning,.error{margin:0;font-size:12px;line-height:1.45}
+.note{color:#667085}
+.warning,.error{border-radius:8px;padding:9px 11px}
+.warning{border:1px solid #fedf89;background:#fffaeb;color:#93370d}
+.error{border:1px solid #f0c5c5;background:#fff0f0;color:#a32222}
+.link{border:0;background:none;padding:0;color:#b51f51;font-weight:700;text-decoration:underline;cursor:pointer}
+.footer.footer{display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--line);padding:12px 18px;background:#fff}
+.footer button{border:1px solid var(--line);border-radius:7px;background:#fff;padding:9px 15px;cursor:pointer}
+.footer button:disabled{opacity:.5;cursor:not-allowed}
+@media(max-width:720px){.dialog.dialog{width:100vw;max-height:92dvh}.footer.footer{padding-bottom:calc(12px + env(safe-area-inset-bottom))}}
+@media(max-width:600px){.pair{grid-template-columns:1fr}.body input{min-height:44px;font-size:16px}.footer button{flex:1;min-height:44px}}

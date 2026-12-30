@@ -7,6 +7,8 @@ import type { RecruitmentMenuId } from "@/lib/recruitment-menu-roles";
 import { legacyLeadDetailMenus } from "@/lib/lead-detail-menu";
 import { normalizeCandidateLocation } from "@/lib/hr-recruitment-overview";
 import { mergeRecruitmentLocationContact } from "@/lib/recruitment-location-contact";
+import { activeInterviewDestination, parseInterviewDestination } from "@/lib/interview-destination";
+import { interviewOverrideContact, loadInterviewDestination } from "@/lib/interview-destination-server";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -100,9 +102,17 @@ export async function GET(request: Request, { params }: { params: { id: string }
         ...mergeRecruitmentLocationContact(contact.data, resolved.lead!.recruitment_locations)
       }
     } : resolved.lead;
+    let interviewDestination = null;
+    if (workspace === "workforce") {
+      const events = history.data ?? [];
+      const event = events.find((item) => parseInterviewDestination(item.metadata?.interview_destination));
+      const saved = event ? parseInterviewDestination(event.metadata.interview_destination)
+        : events.length >= 500 ? await loadInterviewDestination(resolved.companyId!, params.id) : null;
+      interviewDestination = activeInterviewDestination(saved, resolved.lead!.location_id);
+    }
     const finishedAt = Date.now();
     return NextResponse.json(
-      { lead, history: history.data ?? [], interviews: interviews.data ?? [], messages: [], sources: [] },
+      { lead, history: history.data ?? [], interviews: interviews.data ?? [], messages: [], sources: [], interviewDestination },
       {
         headers: {
           "Cache-Control": "private, no-store, max-age=0",
@@ -265,16 +275,22 @@ export async function PATCH(request: Request, { params }: { params: { id: string
     if (history.error) throw new Error(history.error.message);
     const interviewChange = changes.find((change) => change.field === "follow_up_at" && change.newValue);
     if (interviewChange && ["interview_scheduled", "interview_rescheduled"].includes(String(resolved.lead!.status ?? ""))) {
+      const destination = resolved.lead!.stream === "workforce"
+        ? await loadInterviewDestination(resolved.companyId!, params.id) : null;
+      const rerouted = "location_id" in update && (update.location_id ?? null) !== (resolved.lead!.location_id ?? null);
+      const override = rerouted ? null : interviewOverrideContact(activeInterviewDestination(destination, resolved.lead!.location_id));
       await enqueueLeadNotification({
+        destinationRevision: destination?.revision ?? null,
         companyId: resolved.companyId!,
         lead: {
           id: resolved.lead!.id,
           phone: resolved.lead!.phone,
           full_name: resolved.lead!.full_name,
           stream: resolved.lead!.stream,
-          location_id: resolved.lead!.location_id,
+          location_id: rerouted ? (update.location_id as string | null) : resolved.lead!.location_id,
           recruitment_roles: resolved.lead!.recruitment_roles,
-          recruitment_locations: resolved.lead!.recruitment_locations
+          recruitment_locations: rerouted ? null : resolved.lead!.recruitment_locations,
+          interview_override: override
         },
         trigger: "interview",
         anchor: String(interviewChange.newValue)

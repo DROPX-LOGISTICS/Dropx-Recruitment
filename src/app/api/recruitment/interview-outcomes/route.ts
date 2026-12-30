@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 import { applyLeadScope, canUseRecruitmentMenu, recruitmentSession, requiredEnv } from "@/lib/recruitment-api";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { activeInterviewDestination } from "@/lib/interview-destination";
+import { loadInterviewDestinations } from "@/lib/interview-destination-server";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -87,6 +89,8 @@ export async function GET(request: Request) {
       histories.push(...(history.data ?? []));
     }
     const latestByLead = new Map<string, any>();
+    // Loaded separately so the 1,000-row cap on the history query cannot hide a change.
+    const destinationByLead = await loadInterviewDestinations(companyId, leadIds);
     for (const event of histories) {
       if (latestByLead.has(event.lead_id)) continue;
       const next = text(event.new_value).toLowerCase();
@@ -103,7 +107,10 @@ export async function GET(request: Request) {
       const outcome = outcomeFor(text(lead.status).toLowerCase(), lead.follow_up_at, now);
       const event = latestByLead.get(lead.id);
       const actor = profileById.get(event?.actor_profile_id || lead.last_updated_by) as any;
+      const destination = activeInterviewDestination(destinationByLead.get(lead.id), lead.location_id);
       return {
+        interviewStationCode: destination?.station_code || "",
+        interviewContact: destination ? [destination.poc_name, destination.poc_mobile].filter(Boolean).join(" ") : "",
         id: lead.id,
         candidate: lead.full_name || "Unnamed candidate",
         phone: lead.phone || "",
@@ -144,7 +151,7 @@ export async function GET(request: Request) {
     }
     const locations = [...stationMap.values()].sort((left, right) => right.updatePending - left.updatePending || right.scheduled - left.scheduled || left.stationCode.localeCompare(right.stationCode));
     if (format === "xlsx") {
-      return workbookResponse([["Candidate", "Mobile", "Station Code", "Station", "Designation", "Interview scheduled", "Outcome", "Updated by", "Updater contact", "Updated from", "Updated at", "Remarks"], ...rows.map((row: any) => [row.candidate, row.phone, row.stationCode, row.stationName, row.designation, dateTime(row.scheduledAt), row.outcomeLabel, row.updatedBy, row.updaterContact, row.source, dateTime(row.updatedAt), row.remarks])]);
+      return workbookResponse([["Candidate", "Mobile", "Station Code", "Station", "Designation", "Interview scheduled", "Outcome", "Updated by", "Updater contact", "Updated from", "Updated at", "Remarks", "Changed interview station", "Changed interview contact"], ...rows.map((row: any) => [row.candidate, row.phone, row.stationCode, row.stationName, row.designation, dateTime(row.scheduledAt), row.outcomeLabel, row.updatedBy, row.updaterContact, row.source, dateTime(row.updatedAt), row.remarks, row.interviewStationCode, row.interviewContact])]);
     }
     return NextResponse.json({ from, to, summary, locations, rows, canDownload: canUseRecruitmentMenu(session, "Reports", "edit", "workforce") });
   } catch (error) {

@@ -23,6 +23,8 @@ export type NotificationLead = {
   location_id?: string | null;
   recruitment_roles?: { name?: string | null } | null;
   recruitment_locations?: NotificationContact | null;
+  /** Recruiter-chosen interview details, already resolved against the rule. */
+  interview_override?: NotificationContact | null;
 };
 
 export type NotificationRule = {
@@ -188,6 +190,12 @@ function mapLink(rule: NotificationRule, contact: NotificationContact) {
   return address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}` : "";
 }
 
+/** The contact and map link an interview message would use for a station. */
+export function interviewContactPreview(rule: NotificationRule, station: NotificationContact | null | undefined) {
+  const contact = effectiveContact(rule, station);
+  return { contact, mapLink: mapLink(rule, contact) };
+}
+
 export function mergeNotificationContacts(
   ...sources: Array<NotificationContact | null | undefined>
 ): NotificationContact {
@@ -211,7 +219,9 @@ export function buildNotificationTemplate(
   rule: NotificationRule
 ) {
   if (!rule.enabled) throw new NotificationRuleDisabledError(rule);
-  const contact = effectiveContact(rule, lead.recruitment_locations);
+  const contact = trigger === "interview" && lead.interview_override
+    ? lead.interview_override
+    : effectiveContact(rule, lead.recruitment_locations);
   const candidate = value(lead.full_name);
   const role = value(lead.recruitment_roles?.name);
   const phone = value(lead.phone);
@@ -263,6 +273,7 @@ export async function leadNotificationTemplate(
   if (!stream) throw new NotificationConfigurationError(["Recruitment category is missing from the lead."]);
   const rule = await configuredNotificationRule(stream, trigger);
   if (!rule) throw new NotificationConfigurationError(["Notification rule is missing in Master."]);
+  if (trigger === "interview" && lead.interview_override) return buildNotificationTemplate(trigger, lead, rule);
   const contact = await stationContact(companyId, lead);
   return buildNotificationTemplate(trigger, { ...lead, recruitment_locations: contact }, rule);
 }
@@ -314,6 +325,8 @@ export async function enqueueLeadNotification(options: {
   trigger: LeadNotificationTrigger;
   anchor: string;
   preparedTemplate?: Awaited<ReturnType<typeof leadNotificationTemplate>>;
+  /** Lets corrected interview details go out even when the time is unchanged. */
+  destinationRevision?: string | null;
 }) {
   if (!supabaseAdmin) return { queued: false, reason: "Supabase is not configured." };
   const phone = normalizePhone(options.lead.phone);
@@ -346,7 +359,8 @@ export async function enqueueLeadNotification(options: {
     id: randomUUID(),
     company_id: options.companyId,
     lead_id: options.lead.id,
-    idempotency_key: idempotency(options.companyId, options.lead.id, options.trigger, options.anchor),
+    idempotency_key: idempotency(options.companyId, options.lead.id, options.trigger,
+      options.destinationRevision ? `${options.anchor}|${options.destinationRevision}` : options.anchor),
     phone,
     template_name: template.name,
     template_parameters: template.parameters,
@@ -362,7 +376,8 @@ export async function enqueueLeadNotification(options: {
     recruitment_stream: template.rule.stream,
     notification_context: {
       anchor: options.anchor,
-      contact_source: template.rule.contactSource
+      contact_source: template.rule.contactSource,
+      ...(options.destinationRevision ? { destination_revision: options.destinationRevision } : {})
     }
   }, { onConflict: "company_id,idempotency_key", ignoreDuplicates: true }).select("id,status");
   if (result.error && /notification_trigger|notification_context|recruitment_stream|schema cache/i.test(result.error.message)) {
